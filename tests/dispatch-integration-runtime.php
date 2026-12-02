@@ -387,6 +387,7 @@ dispatch_runtime_assert( ! empty( $migration['disabled'] ) && 0 === $migration['
 
 $image_handler = new Lunara_Dispatch_Image_Handler();
 $source_image_method = new ReflectionMethod( $image_handler, 'item_has_source_story_image' );
+$source_image_method->setAccessible( true );
 $source_image_item = array(
     'image_url' => 'https://example.com/image.jpg',
     'image_origin' => 'article_open_graph',
@@ -401,6 +402,7 @@ dispatch_runtime_assert( false === $source_image_method->invoke( $image_handler,
 dispatch_runtime_assert( 0 === $image_handler->sideload( 'https://example.com/image.jpg', 0, 'Image', '', 'Example Trade', '', '', '', 'article_open_graph' ), 'sideload continued without an exact source story URL', $failures );
 
 $exact_match_method = new ReflectionMethod( $image_handler, 'find_exact_source_item_index' );
+$exact_match_method->setAccessible( true );
 $exact_items = array(
     array( 'url' => 'https://example.com/other-story' ),
     array( 'url' => 'https://example.com/story/' ),
@@ -421,7 +423,9 @@ dispatch_runtime_assert( $has_date_extractor, 'RSS publication date extractor is
 dispatch_runtime_assert( $has_author_extractor, 'RSS source author extractor is missing', $failures );
 if ( $has_date_extractor && $has_author_extractor ) {
     $date_method = new ReflectionMethod( $feed_fetcher, 'extract_source_published_at' );
+    $date_method->setAccessible( true );
     $author_method = new ReflectionMethod( $feed_fetcher, 'extract_source_author' );
+    $author_method->setAccessible( true );
     $feed_item = new Dispatch_Runtime_Feed_Item(
         '2026-08-14T17:11:23+00:00',
         new Dispatch_Runtime_Feed_Author( 'Garth Franklin' )
@@ -438,6 +442,7 @@ if ( $has_date_extractor && $has_author_extractor ) {
     dispatch_runtime_assert( '' === $author_method->invoke( $feed_fetcher, new stdClass() ), 'malformed feed item produced a source author', $failures );
 }
 $feed_method = new ReflectionMethod( $feed_fetcher, 'fetch_bounded_feed' );
+$feed_method->setAccessible( true );
 $feed_args = $feed_method->invoke( $feed_fetcher, 'https://example.com/feed.xml' );
 dispatch_runtime_assert( Lunara_Dispatch_Feed_Fetcher::MAX_FEED_BYTES === $feed_args['limit_response_size'], 'feed response byte budget was not applied', $failures );
 dispatch_runtime_assert( true === $feed_args['reject_unsafe_urls'] && 2 === $feed_args['redirection'], 'feed HTTP safety arguments were not applied', $failures );

@@ -11,8 +11,14 @@ $reader_transients = array();
 $reader_requests   = array();
 $reader_responses  = array();
 
+// No constructor promotion: the plugin supports PHP 7.4 and CI runs this there.
 class WP_Error {
-    public function __construct( public $code = '', public $message = '' ) {}
+    public $code;
+    public $message;
+    public function __construct( $code = '', $message = '' ) {
+        $this->code    = $code;
+        $this->message = $message;
+    }
 }
 
 function is_wp_error( $value ) { return $value instanceof WP_Error; }
