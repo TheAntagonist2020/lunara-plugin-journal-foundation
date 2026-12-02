@@ -1115,6 +1115,11 @@ dispatch_draft( 537 );
 editor_autosave( 537, 5370, 'Typed into the other draft' );
 $GLOBALS['wp_posts'][5360] = new WP_Post( array( 'ID' => 5360, 'post_type' => 'revision', 'post_status' => 'inherit', 'post_parent' => 536, 'post_name' => '536-autosave-v1', 'post_modified_gmt' => gmt_clock( -1800 ) ) );
 lane_assert( array() === lane_reasons( 536 ) && array( 'edited_after_gate' ) === lane_reasons( 537 ), 'Only an autosave of this draft that is newer than the gate check counts as an edit.' );
+// A later autosave of a third draft must not hide the one of this draft.
+set_clock( '2026-12-01 09:05:00' );
+dispatch_draft( 538 );
+editor_autosave( 538, 5380, 'Typed later into a third draft' );
+lane_assert( array( 'edited_after_gate' ) === lane_reasons( 537 ) && array( 'edited_after_gate' ) === lane_reasons( 538 ) && array() === lane_reasons( 536 ), 'Each draft is judged by its own autosave, whatever other drafts were typed in later.' );
 
 // A copy of a filed draft carries the meta rows of the original, gate verdict
 // included. The verdict is not its own, so the story must not go out twice.
