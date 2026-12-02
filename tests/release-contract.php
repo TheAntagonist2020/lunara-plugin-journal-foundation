@@ -134,9 +134,9 @@ contract_not_contains( $control_plane, 'name="confirm_rollback" value="1"', 'Ini
 contract_contains( $control_plane_js, "confirmation.value = '1'", 'Only a positive client confirmation may arm the server-verified rollback field.' );
 contract_contains( $control_plane_css, '@media (max-width: 782px)', 'Labeled rows must stack at the WordPress mobile breakpoint.' );
 
-foreach ( array( 'control-plane-sources-runtime.php', 'site-studio-workflow-runtime.php', 'hub-telemetry-runtime.php' ) as $ci_runtime ) {
-    contract_contains( $ci_workflow, $ci_runtime, 'CI must execute ' . $ci_runtime . '.' );
-}
+// CI discovers every PHP test, so a runtime contract cannot be left out by name.
+contract_contains( $ci_workflow, 'for t in tests/*.php; do', 'CI must run every PHP test in tests/, discovered.' );
+contract_not_contains( $ci_workflow, 'php tests/control-plane-sources-runtime.php', 'CI must not fall back to a hand-kept list of test names.' );
 contract_contains( $ci_workflow, "php: ['7.4', '8.2', '8.3']", 'CI must execute the advertised PHP 7.4 minimum alongside current PHP versions.' );
 contract_not_contains( $wp_behavior_contract, ': mixed', 'Runtime contracts must remain parseable on the advertised PHP 7.4 minimum.' );
 
@@ -328,9 +328,14 @@ contract_contains( $repository, "do_action( 'lunara_journal_control_plane_activa
 contract_not_contains( $main . $repository, 'lunara_journal_configuration_activated', 'The obsolete activation hook name must not remain in runtime code.' );
 
 // Dependencies and environment separation are visible before an operator can proceed.
+// Dispatch is part of the plugin; the version and protocol checks remain for a
+// retired standalone copy that is still active (standalone-dispatch-guard-runtime.php).
 contract_contains( $main, 'Requires Plugins: advanced-custom-fields-pro', 'ACF Pro dependency header is required.' );
-contract_contains( $main, "version_compare( LUNARA_DISPATCH_VERSION, '3.2.0', '<' )", 'Dispatch minimum version check is required.' );
-contract_contains( $main, 'supports_protocol( Lunara_Journal_Protocol::VERSION )', 'Dispatch protocol compatibility check is required.' );
+contract_contains( $main, "version_compare( LUNARA_DISPATCH_VERSION, '3.2.0', '<' )", 'A standalone Dispatch minimum version check is required.' );
+contract_contains( $main, 'supports_protocol( Lunara_Journal_Protocol::VERSION )', 'A standalone Dispatch protocol compatibility check is required.' );
+foreach ( array( 'includes/dispatch', 'assets/dispatch' ) as $dispatch_path ) {
+    contract_assert( is_dir( $root . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $dispatch_path ) ), 'The plugin must ship its Dispatch half at ' . $dispatch_path . '.' );
+}
 contract_contains( $production_openapi, 'https://lunarafilm.com/wp-json/lunara/v1', 'Production schema must target production explicitly.' );
 contract_not_contains( $staging_openapi, 'lunarafilm.com', 'Staging schema must never hardcode production.' );
 contract_contains( $staging_openapi, '{stagingHost}', 'Staging schema must expose an explicit host variable.' );

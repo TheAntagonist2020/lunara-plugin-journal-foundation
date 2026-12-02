@@ -138,9 +138,15 @@ function apply_filters( $tag, $value ) {
     return $args[0];
 }
 function do_action() {}
-function register_activation_hook() {}
-function register_deactivation_hook() {}
+$GLOBALS['wp_activation_hooks'] = array();
+$GLOBALS['wp_deactivation_hooks'] = array();
+function register_activation_hook( $file, $callback ) { $GLOBALS['wp_activation_hooks'][] = $callback; }
+function register_deactivation_hook( $file, $callback ) { $GLOBALS['wp_deactivation_hooks'][] = $callback; }
 function plugin_dir_path( $file ) { return dirname( $file ) . DIRECTORY_SEPARATOR; }
+function plugin_dir_url( $file ) { return 'https://example.com/wp-content/plugins/' . basename( dirname( $file ) ) . '/'; }
+function is_admin() { return false; }
+function remove_accents( $value ) { return (string) $value; }
+function get_post_type( $post ) { $post = get_post( $post ); return $post ? $post->post_type : false; }
 
 function maybe_serialize( $value ) { return is_array( $value ) || is_object( $value ) ? serialize( $value ) : $value; }
 function maybe_unserialize( $value ) { $decoded = @unserialize( $value ); return false === $decoded && 'b:0;' !== $value ? $value : $decoded; }
@@ -268,6 +274,30 @@ update_post_meta( 99, '_wp_attachment_image_alt', 'A film still' );
 
 require dirname( __DIR__ ) . '/lunara-journal-foundation.php';
 behavior_assert( Lunara_Journal_Foundation::VERSION === LUNARA_JOURNAL_FOUNDATION_VERSION, 'Runtime and global Foundation release identity must agree.' );
+
+// One plugin: the real bootstrap loads Dispatch beside the Journal classes,
+// under one version, and the two halves complete their handshake in-process.
+behavior_assert( true === LUNARA_JOURNAL_BUNDLED_DISPATCH && Lunara_Journal_Foundation::dispatch_is_bundled(), 'The plugin must load its own Dispatch when no standalone copy is active.' );
+behavior_assert( LUNARA_DISPATCH_VERSION === LUNARA_JOURNAL_FOUNDATION_VERSION, 'Journal and Dispatch must report one plugin version.' );
+foreach ( array( 'Lunara_Dispatch_Plugin', 'Lunara_Dispatch_Control_Plane_Client', 'Lunara_Dispatch_Journal_Ingest_Bridge', 'Lunara_Dispatch_Pitches', 'Lunara_Dispatch_Blocks', 'Lunara_Dispatch_Cadence', 'Lunara_Dispatch_Sources', 'Lunara_Dispatch_Prompts' ) as $dispatch_class ) {
+    behavior_assert( class_exists( $dispatch_class, false ), 'The bootstrap did not load ' . $dispatch_class . '.' );
+}
+behavior_assert( ! class_exists( 'Lunara_Dispatch_Admin', false ), 'The Dispatch settings screen must load only in wp-admin.' );
+behavior_assert( is_file( LUNARA_DISPATCH_DIR . 'class-feed-fetcher.php' ) && is_file( LUNARA_DISPATCH_DIR . 'class-source-reader.php' ), 'The lazy Dispatch services must resolve inside the plugin.' );
+behavior_assert( Lunara_Dispatch_Control_Plane_Client::foundation_present() && Lunara_Dispatch_Control_Plane_Client::available(), 'Dispatch must reach the Control Plane of its own plugin.' );
+behavior_assert( 'daily' === Lunara_Dispatch_Control_Plane_Client::schedule() && Lunara_Dispatch_Control_Plane_Client::enabled(), 'Dispatch must read its schedule and switch from the active Control Plane version.' );
+$activation_order = array_map( static function ( $callback ) { return is_array( $callback ) ? implode( '::', $callback ) : (string) $callback; }, $GLOBALS['wp_activation_hooks'] );
+$control_plane_activation = array_search( 'Lunara_Journal_Control_Plane::activate', $activation_order, true );
+$dispatch_activation = array_search( 'Lunara_Dispatch_Plugin::on_activate', $activation_order, true );
+behavior_assert( false !== $control_plane_activation && false !== $dispatch_activation && $control_plane_activation < $dispatch_activation, 'Dispatch activation must follow the Control Plane activation so its first schedule is the configured one.' );
+behavior_assert( in_array( array( 'Lunara_Dispatch_Plugin', 'on_deactivate' ), $GLOBALS['wp_deactivation_hooks'], true ), 'Deactivating the plugin must clear the Dispatch schedule.' );
+$dispatch_boot = false;
+foreach ( $GLOBALS['wp_filters']['plugins_loaded'] ?? array() as $callbacks ) {
+    foreach ( $callbacks as $entry ) {
+        $dispatch_boot = $dispatch_boot || array( 'Lunara_Dispatch_Plugin', 'instance' ) === $entry[0];
+    }
+}
+behavior_assert( $dispatch_boot, 'The Dispatch worker must start on plugins_loaded.' );
 
 $scope_resolver = new ReflectionMethod( 'Lunara_Journal_Foundation', 'required_scope_for_request' );
 $scope_resolver->setAccessible( true );
@@ -473,4 +503,23 @@ $publish = Lunara_Journal_Fast_Desk::rest_publish_draft( $request );
 behavior_assert( ! is_wp_error( $publish ) && 'publish' === get_post_status( $first['post_id'] ), 'A valid approved draft publishes successfully.' );
 behavior_assert( current_time( 'mysql' ) === $GLOBALS['wp_posts'][$first['post_id']]->post_date && current_time( 'mysql', true ) === $GLOBALS['wp_posts'][$first['post_id']]->post_date_gmt, 'Publishing now resets an older draft date so it counts toward today.' );
 
-echo "Journal Foundation behavioral contracts passed: ingest locks, idempotency, and publish readback.\n";
+// The whole hand-off inside one plugin: the Dispatch bridge builds a payload
+// and the Journal ingest module stores it as a verified draft.
+$bridge_payload = Lunara_Dispatch_Journal_Ingest_Bridge::build_payload(
+    'A Dispatch Draft Filed Inside One Plugin',
+    '<h3>A Dispatch Draft Filed Inside One Plugin</h3><p>' . $words . '</p><p>Source context and editorial analysis.</p>',
+    array(
+        'run_id'   => 'run-unified-1',
+        'provider' => 'openai',
+        'model'    => 'test-model',
+        'items'    => array( array( 'title' => 'Source headline', 'url' => 'https://example.com/unified-source', 'source_label' => 'Example', 'description' => 'A source summary.', 'fingerprint' => 'unified-fingerprint' ) ),
+    )
+);
+behavior_assert( is_array( $bridge_payload ) && LUNARA_JOURNAL_FOUNDATION_VERSION === $bridge_payload['provenance']['dispatch_version'], 'A Dispatch payload must carry the plugin version as its provenance.' );
+$bridge_result = Lunara_Dispatch_Journal_Ingest_Bridge::ingest_payload( $bridge_payload );
+behavior_assert( ! is_wp_error( $bridge_result ), 'Dispatch could not file a draft through the Journal ingest module: ' . ( is_wp_error( $bridge_result ) ? $bridge_result->get_error_code() . ' ' . $bridge_result->get_error_message() : '' ) );
+behavior_assert( true === $bridge_result['created'] && 'journal' === get_post_type( $bridge_result['post_id'] ) && 'draft' === get_post_status( $bridge_result['post_id'] ), 'A Dispatch hand-off must create a Journal draft and nothing else.' );
+$bridge_repeat = Lunara_Dispatch_Journal_Ingest_Bridge::ingest_payload( $bridge_payload );
+behavior_assert( ! is_wp_error( $bridge_repeat ) && false === $bridge_repeat['created'] && $bridge_result['post_id'] === $bridge_repeat['post_id'], 'A repeated Dispatch hand-off must reuse the same draft.' );
+
+echo "Journal behavioral contracts passed: one-plugin bootstrap, Dispatch hand-off, ingest locks, idempotency, and publish readback.\n";

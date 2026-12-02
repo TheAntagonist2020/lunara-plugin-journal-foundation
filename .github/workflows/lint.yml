@@ -52,16 +52,17 @@ jobs:
             | xargs -0 -n1 php -l > /dev/null
           echo "PHP clean"
 
-      - name: Release contract
-        run: php tests/release-contract.php
-
-      - name: Brand name in visible copy
-        run: php tests/brand-name-contract.php
-
-      - name: WordPress behavior contract
+      # Every PHP test in tests/, discovered, so a new test cannot be left out
+      # of CI by name. The Journal and Dispatch halves of the plugin share this
+      # one list. Fixtures and case tables are not tests.
+      - name: PHP tests
         run: |
-          php tests/wp-behavior-contract.php
-          php tests/ingest-html-runtime.php
+          set -e
+          for t in tests/*.php; do
+            case "$t" in *-fixture.php|*-cases.php) continue;; esac
+            echo "== $t"
+            php "$t"
+          done
 
       - name: Native WordPress ingestion HTML contract
         run: |
@@ -71,52 +72,42 @@ jobs:
           unzip -q "$RUNNER_TEMP/wordpress-7.1.3.zip" -d "$RUNNER_TEMP/lunara-native-wordpress"
           LUNARA_WP_TEST_ROOT="$RUNNER_TEMP/lunara-native-wordpress/wordpress" php tests/ingest-html-runtime.php
 
-      - name: Control Plane source rows runtime
-        run: php tests/control-plane-sources-runtime.php
-
-      - name: Site Studio workflow handoff runtime
-        run: php tests/site-studio-workflow-runtime.php
-
-      - name: Journal voice compiler runtime
-        run: php tests/prompt-compiler-voice-runtime.php
-
-      - name: Voice upgrade runtime
-        run: php tests/voice-upgrade-runtime.php
-
-      - name: Validator house-tells runtime
-        run: php tests/validator-house-tells-runtime.php
-
-      - name: Journal Automation contract
-        run: php tests/automation-contract.php
-
-      - name: Source Radar bridge runtime
-        run: php tests/automation-source-bridge-runtime.php
-
-      - name: Needs Attention runtime
-        run: php tests/automation-attention-runtime.php
-
-      - name: Hub telemetry runtime
-        run: php tests/hub-telemetry-runtime.php
-
-      - name: Journal Desk API and revision runtime
-        run: |
-          php tests/desk-api-runtime.php
-          php tests/desk-rewriter-runtime.php
-          php tests/story-wire-runtime.php
-          php tests/publishing-runtime.php
-
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
 
-      - name: Install editor test dependencies
+      - name: Install test dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
 
-      - name: Journal Desk JavaScript
+      - name: JS syntax
         run: |
-          node --check assets/desk/desk.js
-          node --check assets/desk/desk-state.js
-          node --test tests/*.test.cjs
+          set -e
+          find . -name '*.js' -not -path './node_modules/*' -not -path './vendor/*' -print0 \
+            | while IFS= read -r -d '' f; do node --check "$f"; done
+          echo "JS clean"
+
+      - name: Journal Desk JavaScript
+        run: node --test tests/*.test.cjs
+
+      - name: CSS brace balance
+        run: |
+          python3 - <<'PYEOF'
+          import glob, sys
+          bad = []
+          for f in glob.glob('**/*.css', recursive=True):
+              if f.startswith(('node_modules/', 'vendor/')):
+                  continue
+              s = open(f, encoding='utf-8', errors='ignore').read()
+              if s.count('{') != s.count('}'):
+                  bad.append(f)
+          if bad:
+              print('Unbalanced braces:', bad)
+              sys.exit(1)
+          print('CSS balanced')
+          PYEOF
+
+      - name: Public geometry policy and rendered block behavior
+        run: npm run test:geometry
 
       - name: OpenAPI JSON syntax
         run: |
