@@ -76,7 +76,7 @@
           "required": true,
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DraftUpdate" } } }
         },
-        "responses": { "200": { "description": "Saved draft and validation result." } }
+        "responses": { "200": { "description": "Saved draft and validation result." }, "400": { "description": "The request asked for a post status change, or journal_primary_section is not the ID of an existing Journal Section. Nothing was saved." } }
       }
     },
     "/journal/desk/run-dispatch": {

@@ -437,10 +437,8 @@ final class Lunara_Journal_Meta_Box {
 
         // The control came back as it was drawn, so nobody edited it. Leave
         // the stored value alone, also when the server changed it after the
-        // page loaded. A field that was never stored goes on, so a select
-        // still gets its default on the first save.
-        $has_value = is_array( $stored ) || ( is_scalar( $stored ) && '' !== (string) $stored );
-        if ( '' !== $shown && $has_value && hash_equals( $shown, self::digest( $raw ) ) ) {
+        // page loaded. A default that was only shown is not written either.
+        if ( '' !== $shown && hash_equals( $shown, self::digest( $raw ) ) ) {
             return;
         }
 

@@ -14,7 +14,9 @@ Foundation could not be activated. Its header named ACF Pro as a required plugin
 - **This is one-way.** Sources stored as an array cannot be read by the old ACF repeater. Do not re-enable that field group.
 - **Native editor box.** The Classic Editor shows *LUNARA FILM Journal Editorial Control* with the same seven tabs: Editorial, Sources, Film Context, Dispatch / ChatGPT, SEO / Social, Image, Validation. Server-owned fields are shown as read-only text. Validation Status is now read-only too, because only the validator writes it. Sources are up to six rows with Add Source and Remove source. A side box shows the Control Plane provenance.
 - **The box saves only its own form.** The bridge, the Journal Desk and the delivery worker also save Journal entries, with no form. The save handler returns unless its own nonce was posted, then checks the nonce, the `edit_post` capability, autosaves and revisions. A save with unchanged values writes nothing.
-- **Primary section.** Choosing a Primary Journal Section sets the Journal Section term to it. When the select is left alone, the field follows the Journal Sections box. The term and the `journal_primary_section` meta always agree.
+- **An untouched control is left alone.** The form carries a short digest of what each control showed. A control that comes back as it was drawn is not saved. So an Update with no edit writes no meta at all: multi-line text keeps its line breaks (a browser posts CR LF, the box stores LF), text with entities such as `&amp;` stays as stored, row-shaped sources stay row-shaped, and a default that a select only showed is not written. A save also cannot undo a value the server changed after the page loaded. A stored list is drawn one entry per line, so an entry that holds a comma stays one entry.
+- **Primary section.** Choosing a Primary Journal Section sets the Journal Section term to it. When the select is left alone, the field follows the Journal Sections box. The term and the `journal_primary_section` meta always agree. The rule lives in the field layer, so the bridge and the Journal Desk follow it too: `Lunara_Journal_Fields::set()` with a section ID also gives the entry that section, and it refuses a value that is not a Journal Section term ID. An entry that already has the section keeps its other sections. The bridge update answers 400 `lunara_bridge_unknown_section` for an unknown section and saves nothing.
+- **A failed write keeps the sources.** `set()` removes the old per-row source meta only after it has read the new array back. When the database refuses the write, every old row stays.
 - **Field map key.** Ingest and the bridge accept the field map as `fields`. The older key `acf` is still accepted, and `fields` wins when both name a field. Responses keep the `acf` key so existing clients keep working. The schema route adds `writable_fields`.
 - **Health.** `GET /dispatch/health` adds `fields_native: true`. `acf_available` stays for older clients and reports whether `get_field()` exists. Nothing depends on it.
 - **Public model unchanged.** Journal keeps tags (`post_tag`), keeps `/journal/feed/` and keeps comment support, as under the theme's own registration. Activation adds only `journal_section` and `journal_topic`. Support for the raw custom fields box is dropped, and the box is removed from the Journal screen. The fields are registered with `register_post_meta()` (edit capability required) and are not added to the core REST `meta` object. The plugin's own routes serve them.
@@ -36,7 +38,7 @@ No Journal entry could publish without one click per post. 1.6.0 adds a lane tha
 - **Author** (`lunara_journal_autopublish_author`): used when a draft has no author and that user can publish. Otherwise the author of the newest published entry that has one is used.
 - The same screen shows today's count against the cap, the minutes since the last publication, the next allowed time, a plain **Why nothing published** list, and the last 25 log rows. `GET /lunara/v1/journal/app/publishing` returns the same under `autopublish`.
 
-**When it runs.** `Lunara_Journal_Autopublish::run()` is the first step of the hourly delivery tick, inside the delivery lock. One tick handles at most one entry, whatever the lane.
+**When it runs.** `Lunara_Journal_Autopublish::run()` runs in the hourly delivery tick, inside the delivery lock. One tick handles at most one entry, whatever the lane. A timed delivery that a person approved goes first once its time has passed, because its approval can end before the next tick. When that delivery is refused, the automatic lane still gets the tick.
 
 **A draft is eligible only when all of this holds.**
 
@@ -49,7 +51,11 @@ No Journal entry could publish without one click per post. 1.6.0 adds a lane tha
 - Dispatch generated it within the last 36 hours. The time is `_lunara_journal_generated_at_gmt`, then `post_date_gmt`, then `post_modified_gmt`. A draft with no readable time does not publish.
 - The validator reports no error. A validator warning about the copy blocks. A warning about the image does not.
 - The copy does not open with model working notes.
-- An earlier attempt that did not publish is not repeated until a person edits the draft.
+- An earlier attempt that did not publish is not repeated.
+- It was never public. An entry that was published and then pulled back to draft, or trashed and restored, is never published again by the lane (`published_before`). Only a person may put it out again. The mark is `_lunara_journal_autopublish_withdrawn`, the published record `_lunara_journal_published_at_gmt`, or `journal_status = published`.
+- No person has taken it. A draft with a reserve or schedule approval from the Journal Desk belongs to that delivery (`human_delivery_pending`). Remove the approval to hand it back to the lane.
+- Nobody saved it after the gate check. The verdict covers the text Dispatch filed. A save of the post, or a bridge update, more than five minutes after the gate's `checked_at` voids it (`edited_after_gate`). A person can publish the edited text by hand. A newer verdict from Dispatch covers it again.
+- It is not open in the editor: the WordPress edit lock is older than 15 minutes (`being_edited`).
 
 **Limits. Each one counts every published Journal entry, whatever path published it.**
 
@@ -59,6 +65,7 @@ No Journal entry could publish without one click per post. 1.6.0 adds a lane tha
 | Minutes since the newest published entry | 180 | `lunara_journal_autopublish_spacing_minutes` |
 | Site-local hours | 08:00 to before 22:00 | `lunara_journal_autopublish_window_start`, `lunara_journal_autopublish_window_end` |
 | Draft age in hours | 36 | `lunara_journal_autopublish_freshness_hours` |
+| Minutes a save may follow the gate check | 5, kept between 0 and 120 | `lunara_journal_autopublish_edit_grace_minutes` |
 
 **The image rule.** The lane may publish an entry with no picture. It never publishes with a picture that a guard rejects. Before publishing it asks the plugin's image guard, then the theme's `lunara_featured_image_guard_reason()` when the theme provides it. A rejected picture is unlinked from the entry and stays in the media library. The log row records why, and `_lunara_journal_autopublish_detached_image` remembers which attachment it was.
 
@@ -75,7 +82,7 @@ No Journal entry could publish without one click per post. 1.6.0 adds a lane tha
 - **One delivery per tick.** A cadence draft with the hold lifted used to go out three at a time. Now one goes out per tick, 180 minutes after the newest published entry, inside the shared daily cap. Two timed items due at once go out on two ticks. The hold keeps its meaning for cadence drafts.
 - **Final gate.** The publish routes and the reserve and schedule approvals refuse a rejected entry, an entry on hold, a quarantined draft and an unwritten source packet. Each answers 409 with a message that says what to do. A person may still publish a packet they rewrote.
 - **A turned-back publish says why.** `lunara_publish_readback_failed` now carries the theme guard's reason.
-- **Published means published.** Any publish of a Journal entry, including one from the editor, sets `journal_status` to `published` and clears the ready flag. Entries published earlier keep the value they have. Nothing is migrated.
+- **Published means published.** Any publish of a Journal entry, including one from the editor, sets `journal_status` to `published` and clears the ready flag. WordPress fires the status change before the save hooks, so the state is set again after the editor box has saved, and the box does not write back the status it showed while the entry was a draft. A live entry with no stored status shows Published in the box. Entries published earlier keep the value they have. Nothing is migrated.
 - **Public pulse.** `GET /wp-json/lunara/v1/journal/pulse` needs no login. It is cached for 60 seconds and sent with `Cache-Control: public, max-age=60`. It holds only: `foundation_version`, `fields_native`, `acf_loaded`, `autopublish_mode`, `floor_id`, `cadence_hold`, `published_today`, `daily_cap`, `last_published_at`, `newest_draft_at`, `drafts_last_24h`, `eligible_now`, `next_allowed_at`, `last_decision` (a decision and reason codes), and `delivery_next_run_at`. Times are GMT ISO 8601, or empty. Other plugins add their part through the filter `lunara_journal_pulse`. Only the contracted `dispatch` part is kept, cut back to `version`, `enabled`, `last_run_at`, `last_run_status`, `last_error_code` and `drafts_today`. No title, name, link or message leaves the route.
 - **The worker stays on the clock.** `lunara_journal_delivery_tick` (hourly) is scheduled on activation. When it is missing it comes back the next time the plugin loads in the admin or in cron. A front-end request still schedules it only after a delivery was approved.
 

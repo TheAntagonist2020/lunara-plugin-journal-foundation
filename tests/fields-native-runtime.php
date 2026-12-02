@@ -899,8 +899,10 @@ $old_post = journal_draft( 224, array( 'journal_source_items' => array( $variety
 get_post( $old_post )->post_status = 'publish';
 $old_form = rendered_box_form( $old_post );
 native_assert( 'published' === $old_form[ $fields_key ]['journal_status'], 'A live entry with no stored status must show Published.' );
+$old_before = $GLOBALS['wp_meta'][ $old_post ];
 editor_save( $old_post, $old_form );
 native_assert( 'needs_chatgpt_review' !== Lunara_Journal_Fields::get( $old_post, 'journal_status' ) && 'publish' === get_post_status( $old_post ), 'An Update of a live entry with no stored status must not mark it as needing review.' );
+native_assert( $old_before === $GLOBALS['wp_meta'][ $old_post ] && array() === $GLOBALS['wp_meta_writes'], 'An Update with no edit must not write the defaults that the selects only showed.' );
 
 // ---------------------------------------------------------------------------
 // 8. Content model, post meta registration, health and deactivation.
