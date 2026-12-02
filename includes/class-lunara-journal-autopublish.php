@@ -267,7 +267,8 @@ final class Lunara_Journal_Autopublish {
             } elseif ( $checked ) {
                 // Text a person typed in the WordPress editor and did not
                 // save. Dispatch files drafts with no author, so WordPress
-                // keeps that text in an autosave and leaves the draft as it was.
+                // keeps that text in an autosave and leaves the draft as it
+                // was. Preview from the editor writes the same autosave.
                 $typed = self::autosave_timestamp( $id );
                 if ( $typed && $typed - $checked >= $grace ) {
                     $reasons[] = 'edited_after_gate';
@@ -1118,7 +1119,7 @@ final class Lunara_Journal_Autopublish {
             'locked'                          => 'it is locked',
             'published_before'                => 'it was public before and a person pulled it back, so only a person may publish it again',
             'human_delivery_pending'          => 'a person approved or scheduled it in the Journal Desk, so that delivery decides',
-            'edited_after_gate'               => 'it was edited after Dispatch checked it, or a person typed in it without saving, so a person must publish it',
+            'edited_after_gate'               => 'it was edited after Dispatch checked it, or a person typed in it or previewed it in the editor without saving, so a person must publish it',
             'being_edited'                    => 'it is open in the WordPress editor',
             'opened_by_person'                => 'a person opened it in the Journal Desk or through the bridge, so that person decides: publish it, reserve it or reject it there',
             'copy_of_filed_draft'             => 'it is a copy of a draft Dispatch filed, so the gate verdict is not its own',
