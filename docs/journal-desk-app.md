@@ -12,7 +12,7 @@ Coverage badges match canonical source URLs against the latest 250 active Journa
 
 Version 1.5.1 initializes Dispatch's lazy-loaded feed services before checking discovery availability. An active Dispatch is therefore recognized on ordinary Journal Desk requests, without running its drafting worker or fetching feeds during a read.
 
-Opening a draft in Journal Desk keeps the automatic lane off it for 15 minutes. Saving it, fields or picture included, takes it out of the automatic lane for good.
+Opening a draft in Journal Desk takes it out of the automatic lane for good, and so does saving it, fields or picture included. The app cannot tell the server when a draft is closed, and unsaved changes live only in the browser. Publish the draft, approve it for the reserve or a time, or reject it. The Control Tower names such a draft under "Why nothing published".
 
 **Publishing** reports today's live count, the last published entry, timed articles, approved reserve and delivery problems. The floor is one Journal article per site calendar day; the reserve target is seven. An administrator explicitly approves each saved, validated article for reserve or a chosen time. Time-sensitive approvals expire after 24 hours; the explicit Evergreen choice extends approval to 30 days. Changed articles, expired approvals, revoked publication access, locks and validation errors require renewed attention. Approvals do not grant broader bridge access or turn on the Control Plane's publication setting.
 

@@ -87,6 +87,7 @@ class WP_Post {
     public $post_excerpt = '';
     public $post_name = '';
     public $post_author = 0;
+    public $post_parent = 0;
     public $post_date = '2026-11-30 12:00:00';
     public $post_date_gmt = '0000-00-00 00:00:00';
     public $post_modified = '2026-11-30 12:00:00';
@@ -274,6 +275,8 @@ function is_user_logged_in() { return $GLOBALS['wp_logged_in']; }
 // A signed-in Journal Desk session: a session token, a valid cookie and the REST nonce.
 function wp_get_session_token() { return $GLOBALS['wp_logged_in'] ? 'session-token' : ''; }
 function wp_validate_auth_cookie() { return $GLOBALS['wp_logged_in'] ? $GLOBALS['wp_user_id'] : false; }
+// A bridge key matches its stored hash when the two are the same text.
+function wp_check_password( $password, $hash ) { return (string) $password === (string) $hash; }
 function wp_verify_nonce( $nonce, $action ) { return 'nonce-for-' . $action === $nonce ? 1 : false; }
 function wp_attachment_is_image( $post_id ) { $post = get_post( $post_id ); return $post && 'attachment' === $post->post_type; }
 function current_user_can() { return $GLOBALS['wp_can']; }
@@ -321,6 +324,8 @@ function get_posts( $args ) {
     foreach ( $GLOBALS['wp_posts'] as $id => $post ) {
         if ( isset( $args['post_type'] ) && $post->post_type !== $args['post_type'] ) { continue; }
         if ( isset( $args['post_status'] ) && 'any' !== $args['post_status'] && ! in_array( $post->post_status, (array) $args['post_status'], true ) ) { continue; }
+        if ( isset( $args['post_parent'] ) && (int) $post->post_parent !== (int) $args['post_parent'] ) { continue; }
+        if ( isset( $args['name'] ) && $post->post_name !== $args['name'] ) { continue; }
         if ( isset( $args['meta_key'] ) ) {
             if ( ! isset( $GLOBALS['wp_meta'][ $id ][ $args['meta_key'] ] ) ) { continue; }
             if ( isset( $args['meta_value'] ) && get_post_meta( $id, $args['meta_key'], true ) !== $args['meta_value'] ) { continue; }
@@ -333,7 +338,7 @@ function get_posts( $args ) {
         $found[] = $post;
     }
     $orderby = isset( $args['orderby'] ) ? $args['orderby'] : 'date';
-    $field   = 'ID' === $orderby ? 'ID' : ( 'modified' === $orderby ? 'post_modified' : 'post_date' );
+    $field   = 'ID' === $orderby ? 'ID' : ( 'modified' === $orderby ? 'post_modified_gmt' : 'post_date' );
     usort( $found, static function ( $left, $right ) use ( $field ) { return $left->$field <=> $right->$field; } );
     if ( ! isset( $args['order'] ) || 'DESC' === strtoupper( $args['order'] ) ) { $found = array_reverse( $found ); }
     $found = array_slice( $found, 0, isset( $args['posts_per_page'] ) && $args['posts_per_page'] > 0 ? $args['posts_per_page'] : 5 );
@@ -479,6 +484,21 @@ function bridge_request( $id, array $body = array() ) {
     $request->set_body( wp_json_encode( $body ) );
     return $request;
 }
+/** Open the bridge workspace of one draft with an access key, through the real permission check. */
+function bridge_open( $id, $key ) {
+    $request = new WP_REST_Request( 'GET', '/lunara/v1/journal/desk/drafts/' . $id );
+    $request->set_param( 'id', $id );
+    $request->set_header( 'x-lunara-bridge-token', $key );
+    $allowed = Lunara_Journal_Foundation::rest_permissions_check( $request );
+    return true === $allowed ? Lunara_Journal_Fast_Desk::rest_open_workspace( $request ) : $allowed;
+}
+/** The autosave WordPress keeps when a person who is not the author types in the editor and does not save. */
+function editor_autosave( $id, $revision_id, $title ) {
+    $GLOBALS['wp_posts'][ $revision_id ] = new WP_Post( array(
+        'ID' => $revision_id, 'post_type' => 'revision', 'post_status' => 'inherit', 'post_parent' => $id, 'post_name' => $id . '-autosave-v1',
+        'post_title' => $title, 'post_author' => 7, 'post_modified' => current_time( 'mysql' ), 'post_modified_gmt' => current_time( 'mysql', true ),
+    ) );
+}
 /** Call a Journal Desk app route as the signed-in owner. */
 function desk_call( $operation, $id, array $body = array(), $method = 'POST' ) {
     $request = new WP_REST_Request( $method, '/lunara/v1/journal/app/drafts/' . $id );
@@ -556,6 +576,19 @@ $row = last_row();
 lane_assert( 'draft' === status_of( 110 ) && '' === get_post_meta( 110, '_lunara_journal_published_at_gmt', true ), 'A dry run must publish nothing.' );
 lane_assert( 1 === count( lane_log() ) && 'would-publish' === $row['decision'] && 110 === $row['post_id'] && 'dry-run' === $row['mode'], 'A dry run must log the draft it would publish.' );
 lane_assert( 99 === get_post_thumbnail_id( 110 ) && 1 === (int) get_post_meta( 110, 'journal_ready_for_review', true ), 'A dry run must leave the draft as it found it.' );
+
+// The owner reads the screen during the dry run. The draft the dry run logged
+// is what On would publish, so it still counts, and the screen names it.
+$rehearsed_view = Lunara_Journal_Autopublish::status_payload( $GLOBALS['clock'] );
+lane_assert( 1 === $rehearsed_view['eligible_now'] && array( 110 ) === $rehearsed_view['rehearsed'], 'A draft the dry run logged must still count as eligible, and the payload must name it. Got: ' . wp_json_encode( array( $rehearsed_view['eligible_now'], $rehearsed_view['rehearsed'] ) ) );
+$rehearsed_why = implode( ' ', $rehearsed_view['why'] );
+wp_update_post( array( 'ID' => 110, 'post_status' => 'trash' ) );
+$empty_why = implode( ' ', Lunara_Journal_Autopublish::status_payload( $GLOBALS['clock'] )['why'] );
+$GLOBALS['wp_posts'][110]->post_status       = 'draft';
+$GLOBALS['wp_posts'][110]->post_modified_gmt = '0000-00-00 00:00:00';
+unset( $GLOBALS['wp_meta'][110]['_lunara_journal_autopublish_withdrawn'] );
+lane_assert( false !== strpos( $rehearsed_why, '#110' ) && false === strpos( $empty_why, '#110' ) && $rehearsed_why !== $empty_why, 'The screen must not read the same with a logged draft waiting as with no draft at all. Got: ' . $rehearsed_why );
+lane_assert( array() === lane_reasons( 110 ), 'Fixture: the draft is back as it was.' );
 
 dispatch_draft( 111 );
 tick_at( '2026-12-01 10:05:00' );
@@ -1029,15 +1062,59 @@ lane_assert( ! is_wp_error( $desk_image ) && 98 === get_post_thumbnail_id( 523 )
 set_clock( '2026-12-01 11:20:00' );
 lane_assert( array( 'edited_after_gate' ) === lane_reasons( 523 ), 'A picture a person changed in the Journal Desk must void the gate verdict. Got: ' . implode( ', ', lane_reasons( 523 ) ) );
 
-// A person has the draft open in the Journal Desk and has not saved yet.
+// A person opened the draft in the Journal Desk and has not saved yet. The
+// Desk cannot say when it is closed, and a phone stops the timers of a page
+// in the background. So the draft stays with the person, however long it takes.
 reset_site( 'on' );
 dispatch_draft( 524 );
 $opened = desk_call( 'rest_workspace', 524, array(), 'GET' );
 lane_assert( ! is_wp_error( $opened ), 'Fixture: the owner opened the draft in the Journal Desk.' );
 set_clock( '2026-12-01 09:10:00' );
-lane_assert( array( 'being_edited' ) === lane_reasons( 524 ), 'A draft that was opened in the Journal Desk ten minutes ago must be left alone. Got: ' . implode( ', ', lane_reasons( 524 ) ) );
-set_clock( '2026-12-01 09:20:00' );
-lane_assert( array() === lane_reasons( 524 ), 'Twenty minutes after the Desk opened the draft, with no save, the lane may take it again.' );
+lane_assert( array( 'opened_by_person' ) === lane_reasons( 524 ), 'A draft that was opened in the Journal Desk ten minutes ago must be left alone. Got: ' . implode( ', ', lane_reasons( 524 ) ) );
+tick_at( '2026-12-01 11:05:00' );
+lane_assert( 'draft' === status_of( 524 ) && array( 'opened_by_person' ) === last_row()['reasons'], 'Two hours after the Desk opened the draft, with no save yet, the lane must not publish it under the person.' );
+$late_save = desk_call( 'rest_save', 524, array( 'expected_revision' => Lunara_Journal_Desk_API::revision_for_post( 524 ), 'title' => 'Rewritten by a person over two hours' ) );
+lane_assert( ! is_wp_error( $late_save ) && 'Rewritten by a person over two hours' === get_post( 524 )->post_title, 'The save the person makes after two hours must go through.' );
+tick_at( '2026-12-02 09:05:00' );
+lane_assert( 'draft' === status_of( 524 ), 'A draft a person opened and saved stays with the person on the next day too.' );
+
+// The bridge workspace: a key that can save opens a draft to revise it, and
+// the conversation that follows has no time limit. A key that can only read
+// must not be able to keep a draft out of the lane, or write anything.
+reset_site( 'on' );
+$GLOBALS['wp_options']['lunara_journal_bridge_access_profiles'] = array(
+    'chatgpt_editor' => array( 'token_hash' => 'editor-key', 'active' => true ),
+    'reader'         => array( 'id' => 'reader', 'label' => 'Read-only key', 'actor' => 'Reader', 'client' => 'Reader', 'scopes' => array( 'read' ), 'active' => true, 'token_hash' => 'reader-key' ),
+);
+dispatch_draft( 527 );
+dispatch_draft( 528 );
+$meta_before = $GLOBALS['wp_meta'][528];
+$read_only   = bridge_open( 528, 'reader-key' );
+lane_assert( ! is_wp_error( $read_only ) && 528 === $read_only->get_data()['workspace']['id'], 'Fixture: the read-only key read the workspace of the draft.' );
+lane_assert( $meta_before === $GLOBALS['wp_meta'][528] && array() === lane_reasons( 528 ), 'A key that can only read must write no post meta and must not take a draft out of the lane.' );
+$revising = bridge_open( 527, 'editor-key' );
+lane_assert( ! is_wp_error( $revising ), 'Fixture: the editorial bridge key opened the workspace of the other draft.' );
+set_clock( '2026-12-01 13:00:00' );
+lane_assert( array( 'opened_by_person' ) === lane_reasons( 527 ), 'A draft the editorial bridge opened four hours ago, with no save yet, must be left alone. Got: ' . implode( ', ', lane_reasons( 527 ) ) );
+
+// The WordPress editor. Dispatch files drafts with no author, so WordPress
+// keeps what a person types there in an autosave and leaves the draft as it
+// was. The tab closes with no save. The typed text is still an edit.
+reset_site( 'on' );
+dispatch_draft( 529 );
+set_clock( '2026-12-01 10:40:00' );
+seed_meta( 529, array( '_edit_lock' => $GLOBALS['clock']->getTimestamp() . ':7' ) );
+editor_autosave( 529, 5290, 'Rewritten in the editor and never saved' );
+lane_assert( '0000-00-00 00:00:00' === get_post( 529 )->post_modified_gmt && '' === get_post_meta( 529, '_lunara_journal_last_edit_gmt', true ), 'Fixture: the autosave left the draft and its edit time as they were.' );
+tick_at( '2026-12-01 11:05:00' );
+lane_assert( 'draft' === status_of( 529 ) && array( 'edited_after_gate' ) === last_row()['reasons'], 'Text a person typed in the editor and did not save must keep the draft out of the lane after the tab is closed. Got: ' . implode( ', ', last_row()['reasons'] ) );
+// An autosave of another draft, or one older than the gate check, is no edit of this text.
+reset_site( 'on' );
+dispatch_draft( 536 );
+dispatch_draft( 537 );
+editor_autosave( 537, 5370, 'Typed into the other draft' );
+$GLOBALS['wp_posts'][5360] = new WP_Post( array( 'ID' => 5360, 'post_type' => 'revision', 'post_status' => 'inherit', 'post_parent' => 536, 'post_name' => '536-autosave-v1', 'post_modified_gmt' => gmt_clock( -1800 ) ) );
+lane_assert( array() === lane_reasons( 536 ) && array( 'edited_after_gate' ) === lane_reasons( 537 ), 'Only an autosave of this draft that is newer than the gate check counts as an edit.' );
 
 // A copy of a filed draft carries the meta rows of the original, gate verdict
 // included. The verdict is not its own, so the story must not go out twice.
@@ -1052,6 +1129,15 @@ tick_at( '2026-12-01 09:00:00' );
 tick_at( '2026-12-01 12:00:00' );
 tick_at( '2026-12-01 15:00:00' );
 lane_assert( 'publish' === status_of( 530 ) && 'draft' === status_of( 531 ), 'The original goes out once and its copy never does.' );
+
+// A person trashed the first draft of a story and Dispatch filed the story
+// again. The new draft has its own verdict, so it is not called a copy. The
+// person said no to this story, so the lane still leaves it to a person.
+reset_site( 'on' );
+dispatch_draft( 534, array( '_lunara_dispatch_idempotency_key' => 'lunara-dispatch-v1-trashed-story' ), array( 'post_status' => 'trash' ) );
+dispatch_draft( 535, array( '_lunara_dispatch_idempotency_key' => 'lunara-dispatch-v1-trashed-story' ) );
+lane_assert( array( 'earlier_draft_trashed' ) === lane_reasons( 535 ), 'A story filed again after a person trashed its first draft must be held with its own reason. Got: ' . implode( ', ', lane_reasons( 535 ) ) );
+lane_assert( false === stripos( Lunara_Journal_Autopublish::reason_label( 'earlier_draft_trashed' ), 'copy' ) && false !== stripos( Lunara_Journal_Autopublish::reason_label( 'earlier_draft_trashed' ), 'trash' ), 'The reason shown for it must name the trash and must not call the draft a copy.' );
 
 // With no generated-at meta, the draft's own dates decide.
 $fallback_fresh = lone_draft_outcome( array( '_lunara_journal_generated_at_gmt' => null ), array( 'post_modified_gmt' => gmdate( 'Y-m-d H:i:s', strtotime( '2026-12-01 09:00:00 America/Chicago' ) - 2 * HOUR_IN_SECONDS ) ) );
@@ -1290,7 +1376,7 @@ add_filter( 'lunara_journal_pulse', static function ( $pulse ) {
 $response = call_user_func( $route['callback'], new WP_REST_Request( 'GET', '/lunara/v1/journal/pulse' ) );
 $pulse    = $response->get_data();
 $headers  = $response->get_headers();
-$allowed  = array( 'foundation_version', 'fields_native', 'acf_loaded', 'autopublish_mode', 'floor_id', 'cadence_hold', 'published_today', 'daily_cap', 'last_published_at', 'newest_draft_at', 'drafts_last_24h', 'eligible_now', 'next_allowed_at', 'last_decision', 'delivery_next_run_at', 'dispatch' );
+$allowed  = array( 'foundation_version', 'fields_native', 'acf_loaded', 'autopublish_mode', 'floor_id', 'cadence_hold', 'published_today', 'daily_cap', 'last_published_at', 'newest_draft_at', 'drafts_last_24h', 'filed_last_24h', 'eligible_now', 'next_allowed_at', 'last_decision', 'delivery_next_run_at', 'dispatch' );
 lane_assert( $allowed === array_keys( $pulse ), 'The pulse must hold the allowed keys and no others. Got: ' . implode( ', ', array_keys( $pulse ) ) );
 lane_assert( array( 'decision', 'reasons' ) === array_keys( $pulse['last_decision'] ) && 'skipped' === $pulse['last_decision']['decision'] && array( 'spacing_wait' ) === $pulse['last_decision']['reasons'], 'The last decision must be a decision and reason codes only.' );
 lane_assert( array( 'version', 'enabled', 'last_run_at', 'last_run_status', 'last_error_code', 'drafts_today' ) === array_keys( $pulse['dispatch'] ) && 'ai_billing_error' === $pulse['dispatch']['last_error_code'], 'The Dispatch part must be cut back to its six contracted keys.' );
@@ -1314,7 +1400,18 @@ lane_assert( 2 === $fresh['eligible_now'], 'After the cache expires the pulse mu
 remove_all_filters( 'lunara_journal_pulse' );
 delete_transient( Lunara_Journal_Autopublish::PULSE_TRANSIENT );
 $alone = call_user_func( $route['callback'], new WP_REST_Request( 'GET', '/lunara/v1/journal/pulse' ) )->get_data();
-lane_assert( ! isset( $alone['dispatch'] ) && array_slice( $allowed, 0, 15 ) === array_keys( $alone ), 'With Dispatch inactive the pulse must hold only the fifteen base keys.' );
+lane_assert( ! isset( $alone['dispatch'] ) && array_slice( $allowed, 0, -1 ) === array_keys( $alone ), 'With Dispatch inactive the pulse must hold only the base keys.' );
+
+// On a day the pipeline works, each filed draft is public within hours and is
+// no draft any more. The pulse must still show that Dispatch filed it.
+reset_site( 'on' );
+dispatch_draft( 960 );
+dispatch_draft( 961, array( '_lunara_journal_generated_at_gmt' => gmt_clock( -30 * HOUR_IN_SECONDS ) ), array( 'post_status' => 'publish', 'post_date' => '2026-11-30 03:00:00', 'post_date_gmt' => '2026-11-30 09:00:00' ) );
+published_entry( 962, '2026-12-01 08:10:00' );
+tick_at( '2026-12-01 11:30:00' );
+$working = Lunara_Journal_Autopublish::pulse( $GLOBALS['clock'] );
+lane_assert( 'publish' === status_of( 960 ) && 0 === $working['drafts_last_24h'], 'Fixture: the one draft Dispatch filed today is public, so no draft is waiting.' );
+lane_assert( 1 === $working['filed_last_24h'], 'The pulse must count the entry Dispatch filed in the last 24 hours after it went public, and nothing older or filed by hand. Got: ' . $working['filed_last_24h'] );
 
 // With the mode off there is no next allowed time.
 reset_site( 'off' );

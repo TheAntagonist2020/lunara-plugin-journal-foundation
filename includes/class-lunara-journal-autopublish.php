@@ -15,9 +15,10 @@
  *
  * A person always comes first. The lane leaves a draft alone when a person
  * approved or scheduled it, when it was saved after Dispatch checked it, when
- * it is open in the editor or the Journal Desk, and for good once it has
- * been public. An entry the lane put out still counts toward the day after a
- * person pulls it back.
+ * a person typed in it without saving, when it is open in the editor, when a
+ * person opened it in the Journal Desk or through the bridge, and for good
+ * once it has been public. An entry the lane put out still counts toward the
+ * day after a person pulls it back.
  */
 if ( ! defined( 'ABSPATH' ) ) {
     exit;
@@ -263,19 +264,32 @@ final class Lunara_Journal_Autopublish {
             // The filing never writes the edit time, so one in the same second as the gate check counts too.
             if ( $checked && ( $saved - $checked > $grace || ( $edited && $edited - $checked >= $grace ) ) ) {
                 $reasons[] = 'edited_after_gate';
+            } elseif ( $checked ) {
+                // Text a person typed in the WordPress editor and did not
+                // save. Dispatch files drafts with no author, so WordPress
+                // keeps that text in an autosave and leaves the draft as it was.
+                $typed = self::autosave_timestamp( $id );
+                if ( $typed && $typed - $checked >= $grace ) {
+                    $reasons[] = 'edited_after_gate';
+                }
             }
         }
 
         // WordPress renews the editor lock while the edit screen is open.
-        // The Journal Desk and the bridge leave their own mark when they open
-        // a draft. Both values are "time:user".
-        $lock = 0;
-        foreach ( array( '_edit_lock', self::META_OPENED ) as $lock_key ) {
-            $value = get_post_meta( $id, $lock_key, true );
-            $lock  = max( $lock, is_scalar( $value ) ? (int) $value : 0 );
-        }
+        // The value is "time:user".
+        $lock = get_post_meta( $id, '_edit_lock', true );
+        $lock = is_scalar( $lock ) ? (int) $lock : 0;
         if ( $lock && $now->getTimestamp() - $lock < self::EDIT_LOCK_SECONDS ) {
             $reasons[] = 'being_edited';
+        }
+
+        // A person opened the draft in the Journal Desk, or the bridge opened
+        // it to revise it. Neither can say when the work ends, and unsaved
+        // work lives only in that browser or that conversation. So the draft
+        // stays with the person: publish it, reserve it or reject it there.
+        $opened = get_post_meta( $id, self::META_OPENED, true );
+        if ( is_scalar( $opened ) && (int) $opened > 0 ) {
+            $reasons[] = 'opened_by_person';
         }
 
         $generated = self::draft_timestamp( $post );
@@ -298,8 +312,11 @@ final class Lunara_Journal_Autopublish {
 
         // Dispatch files one draft per story. A second draft that carries the
         // same filing key is a copy, and its gate verdict is the original's.
-        if ( self::is_copy_of_filed_draft( $id ) ) {
-            return array( 'reasons' => array( 'copy_of_filed_draft' ), 'note' => '' );
+        // When the first draft is in the trash, Dispatch filed the story
+        // again. A person said no to it once, so a person decides again.
+        $twin = self::earlier_filing( $id );
+        if ( '' !== $twin ) {
+            return array( 'reasons' => array( $twin ), 'note' => '' );
         }
 
         if ( class_exists( 'Lunara_Journal_Control_Tower' ) && Lunara_Journal_Control_Tower::copy_needs_cleanup( $post->post_content ) ) {
@@ -369,11 +386,18 @@ final class Lunara_Journal_Autopublish {
 
         $evaluated = array();
         $eligible  = array();
+        $rehearsed = array();
         foreach ( self::candidate_posts( $floor ) as $post ) {
+            $verdict = self::evaluate( $post, $now, $policy );
+            // The dry run logged this draft once and does not offer it again.
+            // While it stays eligible it is what On would publish, so it is
+            // counted and named.
             if ( in_array( (int) $post->ID, $rehearsal['ids'], true ) ) {
+                if ( ! $verdict['reasons'] ) {
+                    $rehearsed[] = (int) $post->ID;
+                }
                 continue;
             }
-            $verdict     = self::evaluate( $post, $now, $policy );
             $evaluated[] = array(
                 'id'      => (int) $post->ID,
                 'title'   => self::text( get_the_title( $post ), 160 ),
@@ -396,6 +420,7 @@ final class Lunara_Journal_Autopublish {
             'next_allowed_at'   => self::MODE_OFF === $mode ? 0 : self::next_allowed( $now, $policy, $count, $last ),
             'limits'            => $limits,
             'eligible'          => $eligible,
+            'rehearsed'         => $rehearsed,
             'candidate'         => self::best_candidate( $evaluated ),
             'candidates'        => count( $evaluated ),
         );
@@ -495,9 +520,40 @@ final class Lunara_Journal_Autopublish {
     }
 
     /**
+     * The newest autosave of a draft, as Unix time. 0 when there is none.
+     *
+     * WordPress writes what a person types to the draft itself only when
+     * that person is its author. For every other person it keeps the text
+     * in a revision named "{ID}-autosave-v1", one per user.
+     *
+     * @param int $post_id Journal post ID.
+     * @return int
+     */
+    private static function autosave_timestamp( $post_id ) {
+        $post_id   = (int) $post_id;
+        $autosaves = get_posts( array(
+            'post_type'        => 'revision',
+            'post_status'      => 'inherit',
+            'post_parent'      => $post_id,
+            'name'             => $post_id . '-autosave-v1',
+            'posts_per_page'   => 1,
+            'orderby'          => 'modified',
+            'order'            => 'DESC',
+            'suppress_filters' => true,
+        ) );
+        $newest = is_array( $autosaves ) && ! empty( $autosaves ) ? reset( $autosaves ) : null;
+        // The query is not trusted. The revision must belong to this draft.
+        if ( ! is_object( $newest ) || 'revision' !== $newest->post_type || (int) $newest->post_parent !== $post_id ) {
+            return 0;
+        }
+        return Lunara_Journal_Publishing::gmt_timestamp( isset( $newest->post_modified_gmt ) ? $newest->post_modified_gmt : '' );
+    }
+
+    /**
      * Record that a person or the bridge opened this draft to work on it.
-     * The lane leaves the draft alone for the next 15 minutes, as it does
-     * for a draft that is open in the WordPress editor.
+     * The lane then leaves the draft to that person for good, as it does
+     * after a save. Only a caller that can also save the draft may leave
+     * the mark. See Lunara_Journal_Foundation::caller_may_save_draft().
      *
      * @param int $post_id Journal post ID.
      */
@@ -508,12 +564,17 @@ final class Lunara_Journal_Autopublish {
         }
     }
 
-    /** Whether an older Journal post carries the filing key of this draft. */
-    private static function is_copy_of_filed_draft( $post_id ) {
+    /**
+     * Whether an older Journal post carries the filing key of this draft.
+     *
+     * @param int $post_id Journal draft ID.
+     * @return string '' for none, 'copy_of_filed_draft', or 'earlier_draft_trashed' when every older one is in the trash.
+     */
+    private static function earlier_filing( $post_id ) {
         $key = get_post_meta( $post_id, self::META_FILING, true );
         $key = is_scalar( $key ) ? trim( (string) $key ) : '';
         if ( '' === $key ) {
-            return false;
+            return '';
         }
         $twins = get_posts( array(
             'post_type'        => 'journal',
@@ -526,13 +587,18 @@ final class Lunara_Journal_Autopublish {
             'meta_value'       => $key, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
             'suppress_filters' => true,
         ) );
+        $found = '';
         foreach ( is_array( $twins ) ? $twins : array() as $twin ) {
             $twin_id = (int) ( is_object( $twin ) ? $twin->ID : $twin );
-            if ( $twin_id > 0 && $twin_id < (int) $post_id ) {
-                return true;
+            if ( $twin_id <= 0 || $twin_id >= (int) $post_id ) {
+                continue;
             }
+            if ( 'trash' !== get_post_status( $twin_id ) ) {
+                return 'copy_of_filed_draft';
+            }
+            $found = 'earlier_draft_trashed';
         }
-        return false;
+        return $found;
     }
 
     /**
@@ -950,7 +1016,8 @@ final class Lunara_Journal_Autopublish {
             'last_published_at'  => $last ? gmdate( 'c', $last ) : '',
             'minutes_since_last' => $last ? max( 0, (int) floor( ( $state['now'] - $last ) / 60 ) ) : null,
             'next_allowed_at'    => $state['next_allowed_at'] ? gmdate( 'c', (int) $state['next_allowed_at'] ) : '',
-            'eligible_now'       => count( $state['eligible'] ),
+            'eligible_now'       => count( $state['eligible'] ) + count( $state['rehearsed'] ),
+            'rehearsed'          => $state['rehearsed'],
             'candidate'          => $state['candidate'],
             'why'                => self::why_nothing( $state, $now ),
             'worker_next_run_at' => $next ? gmdate( 'c', (int) $next ) : '',
@@ -992,6 +1059,14 @@ final class Lunara_Journal_Autopublish {
             }
         }
 
+        // Drafts the dry run logged and that are still eligible. See decide().
+        $rehearsed = isset( $state['rehearsed'] ) && is_array( $state['rehearsed'] ) ? $state['rehearsed'] : array();
+        $other     = $rehearsed ? 'other ' : '';
+        if ( $rehearsed ) {
+            $names = implode( ', ', array_map( static function ( $id ) { return '#' . (int) $id; }, $rehearsed ) );
+            $why[] = 'The dry run already logged ' . $names . ' as would-publish. With the mode On the lane would publish ' . ( 1 === count( $rehearsed ) ? 'it' : 'them, one per tick' ) . '.';
+        }
+
         $candidate = $state['candidate'];
         if ( null === $candidate || $candidate['reasons'] ) {
             $since = 0;
@@ -1000,11 +1075,11 @@ final class Lunara_Journal_Autopublish {
                     $since = max( $since, Lunara_Journal_Publishing::gmt_timestamp( $row['at'] ) );
                 }
             }
-            $why[] = 'Dispatch has filed no eligible draft since ' . ( $since ? self::local_time( $since, $now ) . ' site time' : 'the floor was set' ) . '.';
+            $why[] = 'Dispatch has filed no ' . $other . 'eligible draft since ' . ( $since ? self::local_time( $since, $now ) . ' site time' : 'the floor was set' ) . '.';
         }
         if ( null === $candidate ) {
             $newest = self::newest_draft_timestamp();
-            $why[]  = 'No Dispatch draft is above the floor' . ( null !== $state['floor'] ? ' (ID ' . (int) $state['floor'] . ')' : '' ) . '.'
+            $why[]  = 'No ' . $other . 'Dispatch draft is above the floor' . ( null !== $state['floor'] ? ' (ID ' . (int) $state['floor'] . ')' : '' ) . '.'
                 . ( $newest ? ' The newest Journal draft is from ' . self::local_time( $newest, $now ) . ' site time.' : '' );
         } elseif ( $candidate['reasons'] ) {
             $labels = array_map( array( __CLASS__, 'reason_label' ), $candidate['reasons'] );
@@ -1043,9 +1118,11 @@ final class Lunara_Journal_Autopublish {
             'locked'                          => 'it is locked',
             'published_before'                => 'it was public before and a person pulled it back, so only a person may publish it again',
             'human_delivery_pending'          => 'a person approved or scheduled it in the Journal Desk, so that delivery decides',
-            'edited_after_gate'               => 'it was edited after Dispatch checked it, so a person must publish it',
-            'being_edited'                    => 'it is open in the editor or the Journal Desk',
+            'edited_after_gate'               => 'it was edited after Dispatch checked it, or a person typed in it without saving, so a person must publish it',
+            'being_edited'                    => 'it is open in the WordPress editor',
+            'opened_by_person'                => 'a person opened it in the Journal Desk or through the bridge, so that person decides: publish it, reserve it or reject it there',
             'copy_of_filed_draft'             => 'it is a copy of a draft Dispatch filed, so the gate verdict is not its own',
+            'earlier_draft_trashed'           => 'an earlier draft of this story is in the trash, so a person must publish this one',
             'stale'                           => 'it is older than the freshness limit',
             'generated_time_unknown'          => 'its generation time is unknown',
             'copy_needs_cleanup'              => 'the copy still holds model working notes',
@@ -1144,7 +1221,7 @@ final class Lunara_Journal_Autopublish {
                     <tr><th scope="row">Published today</th><td><?php echo esc_html( $view['published_today'] . ' of ' . $view['daily_cap'] ); ?><?php echo self::MODE_DRY_RUN === $view['mode'] ? esc_html( ' (dry run would have published ' . $view['rehearsed_today'] . ')' ) : ''; ?></td></tr>
                     <tr><th scope="row">Minutes since the last publication</th><td><?php echo esc_html( null === $view['minutes_since_last'] ? 'No Journal entry is published yet.' : (string) $view['minutes_since_last'] ); ?></td></tr>
                     <tr><th scope="row">Next publication allowed</th><td><?php echo esc_html( '' === $view['next_allowed_at'] ? 'Never, while the mode is Off.' : self::local_time( strtotime( $view['next_allowed_at'] ), $now ) ); ?></td></tr>
-                    <tr><th scope="row">Eligible drafts now</th><td><?php echo esc_html( (string) $view['eligible_now'] ); ?></td></tr>
+                    <tr><th scope="row">Eligible drafts now</th><td><?php echo esc_html( (string) $view['eligible_now'] ); ?><?php echo $view['rehearsed'] ? esc_html( ' (' . count( $view['rehearsed'] ) . ' already logged by the dry run)' ) : ''; ?></td></tr>
                     <tr><th scope="row">Next delivery tick</th><td><?php echo esc_html( '' === $view['worker_next_run_at'] ? 'Not scheduled.' : self::local_time( strtotime( $view['worker_next_run_at'] ), $now ) ); ?></td></tr>
                 </tbody>
             </table>
@@ -1191,7 +1268,9 @@ final class Lunara_Journal_Autopublish {
         if ( in_array( $mode, self::modes(), true ) ) {
             update_option( self::OPTION_MODE, $mode, false );
             if ( self::MODE_OFF !== $mode ) {
-                // First time on: no draft that exists now can ever qualify.
+                // The floor is set once, on activation or here when it is
+                // missing. A change of mode does not move it, so a fresh draft
+                // filed during the dry run is eligible when the mode is On.
                 self::ensure_floor();
                 Lunara_Journal_Publishing::ensure_schedule( true );
             }
@@ -1282,7 +1361,8 @@ final class Lunara_Journal_Autopublish {
             'last_published_at'     => $state['last_published_at'] ? gmdate( 'c', (int) $state['last_published_at'] ) : '',
             'newest_draft_at'       => $newest ? gmdate( 'c', $newest ) : '',
             'drafts_last_24h'       => is_array( $recent ) ? count( $recent ) : 0,
-            'eligible_now'          => count( $state['eligible'] ),
+            'filed_last_24h'        => self::filed_since( $day->getTimestamp() ),
+            'eligible_now'          => count( $state['eligible'] ) + count( $state['rehearsed'] ),
             'next_allowed_at'       => $state['next_allowed_at'] ? gmdate( 'c', (int) $state['next_allowed_at'] ) : '',
             'last_decision'         => array(
                 'decision' => is_array( $last ) ? $last['decision'] : '',
@@ -1322,6 +1402,33 @@ final class Lunara_Journal_Autopublish {
             'last_error_code' => self::code( isset( $part['last_error_code'] ) ? $part['last_error_code'] : '' ),
             'drafts_today'    => isset( $part['drafts_today'] ) ? max( 0, (int) $part['drafts_today'] ) : 0,
         );
+    }
+
+    /**
+     * Journal entries Dispatch filed since a moment, in any status. A filed
+     * draft that is public by now still counts, so a working day does not
+     * read as a day with no draft.
+     *
+     * @param int $cutoff Unix time.
+     * @return int
+     */
+    private static function filed_since( $cutoff ) {
+        $posts = get_posts( array(
+            'post_type'        => 'journal',
+            'post_status'      => array( 'publish', 'future', 'draft', 'pending', 'private', 'trash' ),
+            'posts_per_page'   => 50,
+            'orderby'          => 'ID',
+            'order'            => 'DESC',
+            'meta_key'         => self::META_RUN_ID, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- bounded to the newest entries, and the pulse is cached.
+            'suppress_filters' => true,
+        ) );
+        $count = 0;
+        foreach ( is_array( $posts ) ? $posts : array() as $post ) {
+            if ( is_object( $post ) && Lunara_Journal_Publishing::gmt_timestamp( get_post_meta( $post->ID, '_lunara_journal_generated_at_gmt', true ) ) >= (int) $cutoff ) {
+                $count++;
+            }
+        }
+        return $count;
     }
 
     private static function newest_draft_timestamp() {

@@ -86,10 +86,16 @@
             "description": "GMT ISO 8601, or empty."
           },
           "drafts_last_24h": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Journal entries dated in the last 24 hours that are still drafts. A filed draft that went public is not counted here."
+          },
+          "filed_last_24h": {
+            "type": "integer",
+            "description": "Journal entries Dispatch filed in the last 24 hours, in any status. A filed draft that is public by now still counts."
           },
           "eligible_now": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Drafts the automatic lane would publish. In a dry run this includes the drafts the dry run already logged."
           },
           "next_allowed_at": {
             "type": "string",

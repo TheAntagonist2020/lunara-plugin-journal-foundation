@@ -155,10 +155,10 @@ final class Lunara_Journal_Fast_Desk {
         $config = Lunara_Journal_Control_Plane::get_active_config();
         $validation = Lunara_Journal_Validator::validate_post( $post->ID, $config );
 
-        // A person or the bridge has the draft open to work on it. The
-        // automatic lane leaves it alone for a while, as it does for a draft
-        // that is open in the WordPress editor.
-        if ( 'draft' === $post->post_status && class_exists( 'Lunara_Journal_Autopublish' ) ) {
+        // A person or the bridge opened the draft to work on it. The
+        // automatic lane then leaves it to them. A caller that can only
+        // read leaves no mark, so reading a draft never holds it back.
+        if ( 'draft' === $post->post_status && class_exists( 'Lunara_Journal_Autopublish' ) && Lunara_Journal_Foundation::caller_may_save_draft( $post->ID ) ) {
             Lunara_Journal_Autopublish::note_open( $post->ID );
         }
 

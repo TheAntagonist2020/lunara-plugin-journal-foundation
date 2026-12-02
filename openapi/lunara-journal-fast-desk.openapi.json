@@ -86,10 +86,16 @@
             "description": "GMT ISO 8601, or empty."
           },
           "drafts_last_24h": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Journal entries dated in the last 24 hours that are still drafts. A filed draft that went public is not counted here."
+          },
+          "filed_last_24h": {
+            "type": "integer",
+            "description": "Journal entries Dispatch filed in the last 24 hours, in any status. A filed draft that is public by now still counts."
           },
           "eligible_now": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Drafts the automatic lane would publish. In a dry run this includes the drafts the dry run already logged."
           },
           "next_allowed_at": {
             "type": "string",
@@ -214,7 +220,7 @@
       "get": {
         "operationId": "openJournalWorkspace",
         "summary": "Open one complete Journal editing workspace",
-        "description": "Returns the selected draft, full featured-image diagnostics (attachment, MIME, URL, dimensions, aspect ratio, alt text, errors and warnings), required editorial, source and provenance fields, current deterministic validation, and active compact editorial configuration.",
+        "description": "Returns the selected draft, full featured-image diagnostics (attachment, MIME, URL, dimensions, aspect ratio, alt text, errors and warnings), required editorial, source and provenance fields, current deterministic validation, and active compact editorial configuration. When the caller can also save the draft (a WordPress user who may edit it, or a key with the update scope), opening the workspace takes the draft out of the automatic publication lane for good: the person then publishes, reserves or rejects it. A key that can only read leaves no mark.",
         "parameters": [
           {
             "name": "id",

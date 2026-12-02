@@ -761,6 +761,20 @@ final class Lunara_Journal_Foundation {
         return 'read';
     }
 
+    /**
+     * Whether the caller of this request could also save this draft: a
+     * WordPress user who may edit it, or an access key with the update scope.
+     *
+     * @param int $post_id Journal post ID.
+     * @return bool
+     */
+    public static function caller_may_save_draft( $post_id ) {
+        if ( is_user_logged_in() ) {
+            return current_user_can( 'edit_post', (int) $post_id );
+        }
+        return is_array( self::$current_access_profile ) && self::profile_has_scope( self::$current_access_profile, 'update' );
+    }
+
     private static function profile_has_scope( array $profile, $scope ) {
         $scopes = isset( $profile['scopes'] ) && is_array( $profile['scopes'] ) ? $profile['scopes'] : array();
         return in_array( '*', $scopes, true ) || in_array( $scope, $scopes, true );
