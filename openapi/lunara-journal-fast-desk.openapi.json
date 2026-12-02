@@ -3,7 +3,7 @@
   "info": {
     "title": "LUNARA FILM Fast Journal Desk",
     "description": "Private editorial desk for LUNARA FILM Journal with consolidated operations and deterministic featured-image presence and quality diagnostics. Publishing is disabled by default and excluded from the standard ChatGPT editor scope. A separately publish-scoped credential may use the explicit single-entry action only when Control Plane publishing is enabled, validation passes, and Dalton explicitly instructs the GPT to publish. Never schedules, bulk publishes, deletes, trashes, changes post status outside the dedicated publish action, or activates configuration.",
-    "version": "1.4.0"
+    "version": "1.6.0"
   },
   "servers": [
     {
@@ -37,8 +37,119 @@
           },
           "acf": {
             "type": "object",
-            "description": "Only allowlisted Journal ACF fields are accepted.",
+            "description": "Only allowlisted Journal fields are accepted. The key keeps its older name; the fields are plain WordPress post meta.",
             "additionalProperties": true
+          }
+        }
+      },
+      "JournalPulse": {
+        "type": "object",
+        "description": "Numbers, times and codes only. No titles, names, links or messages.",
+        "properties": {
+          "foundation_version": {
+            "type": "string"
+          },
+          "fields_native": {
+            "type": "boolean"
+          },
+          "acf_loaded": {
+            "type": "boolean"
+          },
+          "autopublish_mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "dry-run",
+              "on"
+            ]
+          },
+          "floor_id": {
+            "type": "integer",
+            "description": "A draft with this ID or a lower one is never published automatically."
+          },
+          "cadence_hold": {
+            "type": "boolean"
+          },
+          "published_today": {
+            "type": "integer",
+            "description": "Entries counted against the daily cap: every entry that is public and dated today, and every entry the automatic lane put out today, also after a person pulled it back."
+          },
+          "daily_cap": {
+            "type": "integer"
+          },
+          "last_published_at": {
+            "type": "string",
+            "description": "GMT ISO 8601, or empty. The time the spacing counts from: the newest public entry, or the newest entry the automatic lane put out when that is later."
+          },
+          "newest_draft_at": {
+            "type": "string",
+            "description": "GMT ISO 8601, or empty."
+          },
+          "drafts_last_24h": {
+            "type": "integer",
+            "description": "Journal entries dated in the last 24 hours that are still drafts. A filed draft that went public is not counted here."
+          },
+          "filed_last_24h": {
+            "type": "integer",
+            "description": "Journal entries Dispatch filed in the last 24 hours, in any status. A filed draft that is public by now still counts."
+          },
+          "eligible_now": {
+            "type": "integer",
+            "description": "Drafts the automatic lane would publish. In a dry run this includes the drafts the dry run already logged."
+          },
+          "next_allowed_at": {
+            "type": "string",
+            "description": "GMT ISO 8601, or empty while the mode is off."
+          },
+          "last_decision": {
+            "type": "object",
+            "properties": {
+              "decision": {
+                "type": "string",
+                "enum": [
+                  "",
+                  "published",
+                  "would-publish",
+                  "skipped",
+                  "reverted",
+                  "failed"
+                ]
+              },
+              "reasons": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "delivery_next_run_at": {
+            "type": "string",
+            "description": "GMT ISO 8601, or empty when the worker is not scheduled."
+          },
+          "dispatch": {
+            "type": "object",
+            "description": "Present when Dispatch is active.",
+            "properties": {
+              "version": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "last_run_at": {
+                "type": "string"
+              },
+              "last_run_status": {
+                "type": "string"
+              },
+              "last_error_code": {
+                "type": "string"
+              },
+              "drafts_today": {
+                "type": "integer"
+              }
+            }
           }
         }
       }
@@ -109,7 +220,7 @@
       "get": {
         "operationId": "openJournalWorkspace",
         "summary": "Open one complete Journal editing workspace",
-        "description": "Returns the selected draft, full featured-image diagnostics (attachment, MIME, URL, dimensions, aspect ratio, alt text, errors and warnings), required ACF/source/provenance fields, current deterministic validation, and active compact editorial configuration.",
+        "description": "Returns the draft, full featured-image diagnostics (MIME, URL, dimensions, aspect ratio, alt text, errors, warnings), editorial, source and provenance fields, validation and compact configuration. Opening it with a key that can save takes the draft out of the automatic lane for good.",
         "parameters": [
           {
             "name": "id",
@@ -155,6 +266,9 @@
         "responses": {
           "200": {
             "description": "Saved draft plus validation result and featured-image diagnostics."
+          },
+          "400": {
+            "description": "The request asked for a post status change, or journal_primary_section is not the ID of an existing Journal Section. Nothing was saved."
           }
         }
       }
@@ -260,7 +374,27 @@
             "description": "The credential lacks publish scope or GPT publishing is disabled in the active Control Plane configuration."
           },
           "409": {
-            "description": "The Journal entry failed validation and cannot be published."
+            "description": "The entry failed validation, or it is rejected, on hold, quarantined or still a source packet, or a publish guard kept it as a draft. The message says what to do."
+          }
+        }
+      }
+    },
+    "/journal/pulse": {
+      "get": {
+        "operationId": "getJournalPulse",
+        "summary": "Read the public Journal pulse",
+        "description": "Public and read-only. Reports the automatic publication mode, today's count against the cap, the last and next allowed publication times, and the last decision as codes. Cached for 60 seconds.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The pulse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JournalPulse"
+                }
+              }
+            }
           }
         }
       }

@@ -27,8 +27,15 @@ final class Lunara_Journal_Migration {
         foreach ( $keys as $key ) {
             $legacy[ $key ] = get_option( $key, null );
         }
-        if ( empty( $legacy['lunara_dispatch_sources'] ) && class_exists( 'Lunara_Dispatch_Sources' ) && method_exists( 'Lunara_Dispatch_Sources', 'all' ) ) {
-            $legacy['lunara_dispatch_sources'] = Lunara_Dispatch_Sources::all();
+        // This runs while the first Control Plane version is being built, so
+        // the Control Plane cannot be asked for sources here:
+        // Lunara_Dispatch_Sources::all() reads the Control Plane, which would
+        // call back into this method without end. A site that never stored a
+        // source list starts from the Dispatch default feeds, the list a
+        // first Dispatch activation always installed. A stored list, even an
+        // empty one, is kept as it is.
+        if ( null === $legacy['lunara_dispatch_sources'] && class_exists( 'Lunara_Dispatch_Sources' ) && method_exists( 'Lunara_Dispatch_Sources', 'defaults' ) ) {
+            $legacy['lunara_dispatch_sources'] = Lunara_Dispatch_Sources::defaults();
         }
         return $legacy;
     }

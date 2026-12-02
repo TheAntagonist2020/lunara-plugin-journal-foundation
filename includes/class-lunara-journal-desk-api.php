@@ -4,6 +4,8 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+require_once __DIR__ . '/class-lunara-journal-fields.php';
+
 final class Lunara_Journal_Desk_API {
     const MAX_BODY_BYTES = 300000;
     const LOCK_SECONDS = 60;
@@ -250,8 +252,8 @@ final class Lunara_Journal_Desk_API {
             return self::error( 'lunara_desk_invalid_draft', 'Draft fields must be an object.', 400 );
         }
         // The app edits prose and descriptive metadata only; provenance and workflow remain server-owned.
-        $acf_allowed = array( 'journal_kicker', 'journal_deck', 'journal_primary_section', 'journal_item_type', 'journal_priority', 'journal_source_items', 'journal_primary_title', 'journal_primary_year', 'journal_people', 'journal_studios_platforms', 'journal_trailer_url', 'journal_editorial_angle', 'journal_chatgpt_brief', 'journal_chatgpt_revision_notes', 'journal_seo_title', 'journal_seo_description', 'journal_social_x', 'journal_social_typefully_notes', 'journal_image_source_url', 'journal_image_credit', 'journal_image_alt' );
-        if ( isset( $body['acf'] ) && array_diff( array_keys( $body['acf'] ), $acf_allowed ) ) {
+        $editable_fields = array( 'journal_kicker', 'journal_deck', 'journal_primary_section', 'journal_item_type', 'journal_priority', 'journal_source_items', 'journal_primary_title', 'journal_primary_year', 'journal_people', 'journal_studios_platforms', 'journal_trailer_url', 'journal_editorial_angle', 'journal_chatgpt_brief', 'journal_chatgpt_revision_notes', 'journal_seo_title', 'journal_seo_description', 'journal_social_x', 'journal_social_typefully_notes', 'journal_image_source_url', 'journal_image_credit', 'journal_image_alt' );
+        if ( isset( $body['acf'] ) && array_diff( array_keys( $body['acf'] ), $editable_fields ) ) {
             return self::error( 'lunara_desk_invalid_draft', 'Only editable Journal fields may be saved.', 400 );
         }
         return self::with_lock( 'draft-' . absint( $request['id'] ), static function () use ( $request, $body ) {
@@ -296,6 +298,10 @@ final class Lunara_Journal_Desk_API {
                     }
                 }
                 Lunara_Journal_Image_Guard::clear_cache( $post->ID );
+                // A new picture or description is an edit too. The automatic lane reads this.
+                if ( class_exists( 'Lunara_Journal_Autopublish' ) ) {
+                    Lunara_Journal_Autopublish::note_edit( $post->ID );
+                }
             }
             $result = Lunara_Journal_Fast_Desk::rest_save_validate( $proxy );
             if ( $image_write && is_wp_error( $result ) ) {
@@ -324,15 +330,10 @@ final class Lunara_Journal_Desk_API {
             if ( is_wp_error( $permission ) || true !== $permission ) {
                 return $permission;
             }
-            if ( function_exists( 'update_field' ) ) {
-                update_field( 'journal_status', 'rejected', $post->ID );
-                update_field( 'journal_ready_for_review', false, $post->ID );
-            } else {
-                update_post_meta( $post->ID, 'journal_status', 'rejected' );
-                update_post_meta( $post->ID, 'journal_ready_for_review', false );
-            }
+            Lunara_Journal_Fields::set( $post->ID, 'journal_status', 'rejected' );
+            Lunara_Journal_Fields::set( $post->ID, 'journal_ready_for_review', 0 );
             clean_post_cache( $post->ID );
-            if ( 'rejected' !== (string) get_post_meta( $post->ID, 'journal_status', true ) ) {
+            if ( 'rejected' !== (string) Lunara_Journal_Fields::get( $post->ID, 'journal_status' ) ) {
                 return self::error( 'lunara_desk_reject_failed', 'WordPress could not save the rejected state.', 409 );
             }
             Lunara_Journal_Foundation::record_bridge_log_entry( $post->ID, 'reject', array( 'post_status' => $post->post_status, 'actor' => 'wp_user_' . get_current_user_id() ) );

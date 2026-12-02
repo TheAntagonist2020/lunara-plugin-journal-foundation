@@ -23,7 +23,8 @@ class WP_REST_Request implements ArrayAccess {
 	public function set_param( $key, $value ) { $this->params[ $key ] = $value; }
 	public function set_header( $key, $value ) {}
 	public function set_body( $value ) {}
-	public function offsetExists( $key ) { return isset( $this->params[ $key ] ); }
+	public function offsetExists( $key ): bool { return isset( $this->params[ $key ] ); }
+	#[\ReturnTypeWillChange]
 	public function offsetGet( $key ) { return $this->params[ $key ] ?? null; }
 	public function offsetSet( $key, $value ): void { $this->params[ $key ] = $value; }
 	public function offsetUnset( $key ): void { unset( $this->params[ $key ] ); }
@@ -77,14 +78,26 @@ function apply_filters( $hook, $value ) {
 	return $value;
 }
 function get_posts( $args ) {
-	if ( ! empty( $args['date_query'] ) ) {
+	$status = isset( $args['post_status'] ) ? (array) $args['post_status'] : array();
+	if ( array( 'publish' ) === $status ) {
 		$published = array();
 		foreach ( $GLOBALS['posts'] as $post ) {
-			if ( 'publish' === $post->post_status ) {
-				$published[] = $post->ID;
+			if ( 'publish' !== $post->post_status ) {
+				continue;
 			}
+			if ( ! empty( $args['date_query'] ) ) {
+				$day = substr( $args['date_query'][0]['after'], 0, 10 );
+				if ( substr( $post->post_date, 0, 10 ) !== $day ) {
+					continue;
+				}
+			}
+			$published[] = $post;
 		}
-		return $published;
+		usort( $published, static function ( $a, $b ) { return strcmp( $b->post_date_gmt, $a->post_date_gmt ); } );
+		if ( isset( $args['fields'] ) && 'ids' === $args['fields'] ) {
+			return array_map( static function ( $post ) { return $post->ID; }, $published );
+		}
+		return array_slice( $published, 0, isset( $args['posts_per_page'] ) ? (int) $args['posts_per_page'] : count( $published ) );
 	}
 	$found = array();
 	foreach ( $GLOBALS['posts'] as $post ) {
@@ -118,7 +131,9 @@ class Lunara_Journal_Fast_Desk {
 	public static function rest_publish_draft( $request ) {
 		$GLOBALS['publish_attempts']++;
 		$post = get_post( $request['id'] );
-		$post->post_status = 'publish';
+		$post->post_status   = 'publish';
+		$post->post_date     = $GLOBALS['delivery_now']->format( 'Y-m-d H:i:s' );
+		$post->post_date_gmt = gmdate( 'Y-m-d H:i:s', $GLOBALS['delivery_now']->getTimestamp() );
 		return new WP_REST_Response( array( 'published' => true, 'id' => $post->ID ) );
 	}
 }
@@ -181,6 +196,24 @@ cadence_check( true === Lunara_Journal_Cadence::blocks_delivery( 11 ), 'a cadenc
 Lunara_Journal_Publishing::tick();
 cadence_check( 0 === $GLOBALS['publish_attempts'] && 'draft' === get_post_status( 11 ), 'the delivery worker leaves a held cadence draft unpublished' );
 
+// With the hold off, the worker delivers one cadence draft per tick, at least
+// 180 minutes after the newest published entry, and stops at the daily cap.
+function cadence_published() {
+	$ids = array();
+	foreach ( $GLOBALS['posts'] as $post ) {
+		if ( 'publish' === $post->post_status ) {
+			$ids[] = $post->ID;
+		}
+	}
+	sort( $ids );
+	return $ids;
+}
+function cadence_tick_at( $time ) {
+	$GLOBALS['delivery_now'] = new DateTimeImmutable( '2026-11-21 ' . $time, new DateTimeZone( 'America/Chicago' ) );
+	Lunara_Journal_Publishing::tick();
+	return count( cadence_published() );
+}
+
 update_option( Lunara_Journal_Cadence::OPTION_HOLD, '0' );
 $GLOBALS['posts'] = array();
 $GLOBALS['meta'] = array();
@@ -189,14 +222,26 @@ cadence_post( 21, 'News draft one' );
 cadence_post( 22, 'Review draft two' );
 cadence_post( 23, 'Oscars draft three' );
 cadence_post( 24, 'Fourth draft stays' );
-Lunara_Journal_Publishing::tick();
-$published = 0;
-foreach ( array( 21, 22, 23, 24 ) as $id ) {
-	if ( 'publish' === get_post_status( $id ) ) {
-		$published++;
-	}
-}
-cadence_check( 3 === $published && 'draft' === get_post_status( 24 ), 'with the hold off, approved cadence drafts publish up to three in a day and the fourth stays a draft' );
+
+cadence_check( 0 === cadence_tick_at( '09:30:00' ), 'before 10:00 the worker delivers no reserve or cadence draft' );
+cadence_check( 1 === cadence_tick_at( '10:00:00' ) && 1 === $GLOBALS['publish_attempts'], 'one tick delivers one approved cadence draft, not three' );
+cadence_check( 1 === cadence_tick_at( '10:00:30' ), 'a second tick in the same minute delivers nothing' );
+cadence_check( 1 === cadence_tick_at( '12:59:00' ), 'a tick 179 minutes after the last entry delivers nothing' );
+cadence_check( 2 === cadence_tick_at( '13:00:00' ), 'a tick 180 minutes after the last entry delivers the second draft' );
+cadence_check( 3 === cadence_tick_at( '16:00:00' ), 'the third draft goes out 180 minutes after the second' );
+cadence_check( 3 === cadence_tick_at( '19:00:00' ) && 1 === count( array_diff( array( 21, 22, 23, 24 ), cadence_published() ) ), 'the daily cap of three holds: the fourth approved draft stays a draft with the spacing long past' );
 cadence_check( 3 === $GLOBALS['publish_attempts'], 'the worker asks the existing Journal Desk publisher, not a new write path' );
+cadence_check( 3 === Lunara_Journal_Publishing::daily_cap() && 180 * 60 === Lunara_Journal_Publishing::spacing_seconds(), 'the shared defaults are three a day and 180 minutes' );
+
+// The cap counts an entry published by any other path.
+$GLOBALS['posts'] = array();
+$GLOBALS['meta'] = array();
+$GLOBALS['publish_attempts'] = 0;
+foreach ( array( 31 => '08:10:00', 32 => '09:20:00', 33 => '10:30:00' ) as $manual_id => $manual_time ) {
+	$GLOBALS['posts'][ $manual_id ] = (object) array( 'ID' => $manual_id, 'post_type' => 'journal', 'post_status' => 'publish', 'post_title' => 'Published by hand ' . $manual_id, 'post_date' => '2026-11-21 ' . $manual_time, 'post_date_gmt' => gmdate( 'Y-m-d H:i:s', ( new DateTimeImmutable( '2026-11-21 ' . $manual_time, $chicago ) )->getTimestamp() ) );
+}
+cadence_post( 34, 'Approved cadence draft' );
+cadence_tick_at( '18:00:00' );
+cadence_check( 0 === $GLOBALS['publish_attempts'] && 'draft' === get_post_status( 34 ), 'three entries published by hand use up the day, so the cadence draft waits' );
 
 fwrite( STDOUT, "Journal cadence runtime passed: {$GLOBALS['checks']} checks.\n" );

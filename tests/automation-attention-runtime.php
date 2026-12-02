@@ -58,6 +58,7 @@ function esc_url_raw( $value, $protocols = null ) { unset( $protocols ); return 
 function admin_url( $path = '' ) { return 'https://example.test/wp-admin/' . ltrim( (string) $path, '/' ); }
 function rest_url( $path = '' ) { return 'https://example.test/wp-json/' . ltrim( (string) $path, '/' ); }
 function get_post_type( $post_id ) { return $GLOBALS['attention_posts'][ $post_id ]['post_type'] ?? false; }
+function get_post_status( $post_id ) { return isset( $GLOBALS['attention_posts'][ $post_id ] ) ? ( $GLOBALS['attention_posts'][ $post_id ]['status'] ?? 'draft' ) : false; }
 function get_the_title( $post_id ) { return $GLOBALS['attention_posts'][ $post_id ]['title'] ?? ''; }
 function get_edit_post_link( $post_id, $context = '' ) { unset( $context ); return 'https://example.test/wp-admin/post.php?post=' . absint( $post_id ); }
 

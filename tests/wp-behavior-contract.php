@@ -138,9 +138,17 @@ function apply_filters( $tag, $value ) {
     return $args[0];
 }
 function do_action() {}
-function register_activation_hook() {}
-function register_deactivation_hook() {}
+$GLOBALS['wp_activation_hooks'] = array();
+$GLOBALS['wp_deactivation_hooks'] = array();
+function register_activation_hook( $file, $callback ) { $GLOBALS['wp_activation_hooks'][] = $callback; }
+function register_deactivation_hook( $file, $callback ) { $GLOBALS['wp_deactivation_hooks'][] = $callback; }
 function plugin_dir_path( $file ) { return dirname( $file ) . DIRECTORY_SEPARATOR; }
+function plugin_dir_url( $file ) { return 'https://example.com/wp-content/plugins/' . basename( dirname( $file ) ) . '/'; }
+function is_admin() { return false; }
+function remove_accents( $value ) { return (string) $value; }
+function esc_url( $value ) { return esc_url_raw( $value ); }
+function esc_html( $value ) { return htmlspecialchars( (string) $value, ENT_QUOTES, 'UTF-8' ); }
+function get_post_type( $post ) { $post = get_post( $post ); return $post ? $post->post_type : false; }
 
 function maybe_serialize( $value ) { return is_array( $value ) || is_object( $value ) ? serialize( $value ) : $value; }
 function maybe_unserialize( $value ) { $decoded = @unserialize( $value ); return false === $decoded && 'b:0;' !== $value ? $value : $decoded; }
@@ -218,14 +226,11 @@ function get_post_meta( $post_id, $key = '', $single = false ) {
     return $single ? $value : ( is_array( $value ) ? $value : array( $value ) );
 }
 function delete_post_meta( $post_id, $key ) { unset( $GLOBALS['wp_meta'][ $post_id ][ $key ] ); return true; }
-function update_field( $field, $value, $post_id ) { return update_post_meta( $post_id, $field, $value ); }
-function get_field( $field, $post_id ) {
-    $value = get_post_meta( $post_id, $field, true );
-    return 'journal_ready_for_review' === $field && 0 === $value ? false : $value;
-}
 
 function taxonomy_exists( $taxonomy ) { return in_array( $taxonomy, array( 'journal_section', 'journal_topic', 'journal_type' ), true ); }
 function term_exists( $name, $taxonomy ) {
+    // Like WordPress: an integer is a term ID, a string is a name.
+    if ( is_int( $name ) ) { return isset( $GLOBALS['wp_terms'][ $taxonomy ][ $name ] ) ? $name : 0; }
     foreach ( $GLOBALS['wp_terms'][ $taxonomy ] ?? array() as $id => $term_name ) { if ( $term_name === $name ) { return $id; } }
     return 0;
 }
@@ -268,6 +273,30 @@ update_post_meta( 99, '_wp_attachment_image_alt', 'A film still' );
 
 require dirname( __DIR__ ) . '/lunara-journal-foundation.php';
 behavior_assert( Lunara_Journal_Foundation::VERSION === LUNARA_JOURNAL_FOUNDATION_VERSION, 'Runtime and global Foundation release identity must agree.' );
+
+// One plugin: the real bootstrap loads Dispatch beside the Journal classes,
+// under one version, and the two halves complete their handshake in-process.
+behavior_assert( true === LUNARA_JOURNAL_BUNDLED_DISPATCH && Lunara_Journal_Foundation::dispatch_is_bundled(), 'The plugin must load its own Dispatch when no standalone copy is active.' );
+behavior_assert( LUNARA_DISPATCH_VERSION === LUNARA_JOURNAL_FOUNDATION_VERSION, 'Journal and Dispatch must report one plugin version.' );
+foreach ( array( 'Lunara_Dispatch_Plugin', 'Lunara_Dispatch_Control_Plane_Client', 'Lunara_Dispatch_Journal_Ingest_Bridge', 'Lunara_Dispatch_Pitches', 'Lunara_Dispatch_Blocks', 'Lunara_Dispatch_Cadence', 'Lunara_Dispatch_Sources', 'Lunara_Dispatch_Prompts' ) as $dispatch_class ) {
+    behavior_assert( class_exists( $dispatch_class, false ), 'The bootstrap did not load ' . $dispatch_class . '.' );
+}
+behavior_assert( ! class_exists( 'Lunara_Dispatch_Admin', false ), 'The Dispatch settings screen must load only in wp-admin.' );
+behavior_assert( is_file( LUNARA_DISPATCH_DIR . 'class-feed-fetcher.php' ) && is_file( LUNARA_DISPATCH_DIR . 'class-source-reader.php' ), 'The lazy Dispatch services must resolve inside the plugin.' );
+behavior_assert( Lunara_Dispatch_Control_Plane_Client::foundation_present() && Lunara_Dispatch_Control_Plane_Client::available(), 'Dispatch must reach the Control Plane of its own plugin.' );
+behavior_assert( 'daily' === Lunara_Dispatch_Control_Plane_Client::schedule() && Lunara_Dispatch_Control_Plane_Client::enabled(), 'Dispatch must read its schedule and switch from the active Control Plane version.' );
+$activation_order = array_map( static function ( $callback ) { return is_array( $callback ) ? implode( '::', $callback ) : (string) $callback; }, $GLOBALS['wp_activation_hooks'] );
+$control_plane_activation = array_search( 'Lunara_Journal_Control_Plane::activate', $activation_order, true );
+$dispatch_activation = array_search( 'Lunara_Dispatch_Plugin::on_activate', $activation_order, true );
+behavior_assert( false !== $control_plane_activation && false !== $dispatch_activation && $control_plane_activation < $dispatch_activation, 'Dispatch activation must follow the Control Plane activation so its first schedule is the configured one.' );
+behavior_assert( in_array( array( 'Lunara_Dispatch_Plugin', 'on_deactivate' ), $GLOBALS['wp_deactivation_hooks'], true ), 'Deactivating the plugin must clear the Dispatch schedule.' );
+$dispatch_boot = false;
+foreach ( $GLOBALS['wp_filters']['plugins_loaded'] ?? array() as $callbacks ) {
+    foreach ( $callbacks as $entry ) {
+        $dispatch_boot = $dispatch_boot || array( 'Lunara_Dispatch_Plugin', 'instance' ) === $entry[0];
+    }
+}
+behavior_assert( $dispatch_boot, 'The Dispatch worker must start on plugins_loaded.' );
 
 $scope_resolver = new ReflectionMethod( 'Lunara_Journal_Foundation', 'required_scope_for_request' );
 $scope_resolver->setAccessible( true );
@@ -324,14 +353,14 @@ behavior_assert( Lunara_Journal_Notion_Client::has_credentials(), 'Notion creden
 
 $ingest_match = new ReflectionMethod( 'Lunara_Journal_Ingest', 'matches' );
 $ingest_match->setAccessible( true );
-behavior_assert( true === $ingest_match->invoke( null, 0, false, 'journal_ready_for_review' ), 'Ingest readback must accept ACF false for an unchecked true_false field.' );
-behavior_assert( true === $ingest_match->invoke( null, 1, true, 'journal_bridge_locked' ), 'Ingest readback must accept ACF true for a checked true_false field.' );
+behavior_assert( true === $ingest_match->invoke( null, 0, false, 'journal_ready_for_review' ), 'Ingest readback must accept false for an unchecked yes/no field.' );
+behavior_assert( true === $ingest_match->invoke( null, 1, true, 'journal_bridge_locked' ), 'Ingest readback must accept true for a checked yes/no field.' );
 behavior_assert( false === $ingest_match->invoke( null, 0, false, 'journal_primary_year' ), 'Ingest readback must keep non-boolean fields strict.' );
 
 $source_date_normalizer = new ReflectionMethod( 'Lunara_Journal_Ingest', 'normalize_source_published_at' );
 $source_date_normalizer->setAccessible( true );
-behavior_assert( '2026-08-12 15:54:00' === $source_date_normalizer->invoke( null, 'August 12, 2026 at 03:54PM' ), 'IFTTT human-readable dates must normalize to ACF local database format.' );
-behavior_assert( '2026-08-12 15:54:00' === $source_date_normalizer->invoke( null, '2026-08-12 15:54:00' ), 'Already-normalized ACF dates must remain stable.' );
+behavior_assert( '2026-08-12 15:54:00' === $source_date_normalizer->invoke( null, 'August 12, 2026 at 03:54PM' ), 'IFTTT human-readable dates must normalize to the local database format.' );
+behavior_assert( '2026-08-12 15:54:00' === $source_date_normalizer->invoke( null, '2026-08-12 15:54:00' ), 'Already-normalized dates must remain stable.' );
 behavior_assert( '2026-08-12 15:54:00' === $source_date_normalizer->invoke( null, '2026-08-12T20:54:00+00:00' ), 'Offset publication dates must normalize to the WordPress site timezone.' );
 behavior_assert( 'not-a-date' === $source_date_normalizer->invoke( null, 'not-a-date' ), 'Invalid publication dates must remain invalid so strict readback can fail closed.' );
 behavior_assert( '' === $source_date_normalizer->invoke( null, '' ), 'Empty source publication dates must remain empty.' );
@@ -361,8 +390,8 @@ behavior_assert( 'https://images.example.com/Lilly-Wachowski-2.jpg?w=1024' === $
 
 $foundation_match = new ReflectionMethod( 'Lunara_Journal_Foundation', 'readback_values_match' );
 $foundation_match->setAccessible( true );
-behavior_assert( true === $foundation_match->invoke( null, 0, false, 'journal_ready_for_review' ), 'Conversion readback must accept ACF false for an unchecked true_false field.' );
-behavior_assert( true === $foundation_match->invoke( null, 1, true, 'journal_bridge_locked' ), 'Conversion readback must accept ACF true for a checked true_false field.' );
+behavior_assert( true === $foundation_match->invoke( null, 0, false, 'journal_ready_for_review' ), 'Conversion readback must accept false for an unchecked yes/no field.' );
+behavior_assert( true === $foundation_match->invoke( null, 1, true, 'journal_bridge_locked' ), 'Conversion readback must accept true for a checked yes/no field.' );
 behavior_assert( false === $foundation_match->invoke( null, 0, false, 'journal_primary_year' ), 'Conversion readback must keep non-boolean fields strict.' );
 
 $public_config = Lunara_Journal_Control_Plane::public_config( array(
@@ -398,14 +427,15 @@ $first_lock = 'lunara_journal_ingest_lock_' . hash( 'sha256', $payload['idempote
 behavior_assert( null === get_option( $first_lock, null ), 'Successful ingest must release its idempotency lock.' );
 behavior_assert( 'draft' === get_post_status( $first['post_id'] ), 'Ingest must persist draft status.' );
 behavior_assert( 'A canonical deck that also supplies the excerpt.' === get_post( $first['post_id'] )->post_excerpt, 'Deck must populate the canonical excerpt.' );
-behavior_assert( 'A canonical deck that also supplies the excerpt.' === get_field( 'journal_deck', $first['post_id'] ), 'Deck field must persist.' );
-behavior_assert( 'A Verified Film' === get_field( 'journal_primary_title', $first['post_id'] ), 'Primary title classification must persist.' );
-behavior_assert( '2026-08-12 15:54:00' === get_field( 'journal_source_items', $first['post_id'] )[0]['source_published_at'], 'Full ingest must persist the normalized source publication date.' );
-behavior_assert( false === get_field( 'journal_ready_for_review', $first['post_id'] ), 'Behavior harness must mirror ACF true_false readback for an unchecked field.' );
+behavior_assert( 'A canonical deck that also supplies the excerpt.' === Lunara_Journal_Fields::get( $first['post_id'], 'journal_deck' ), 'Deck field must persist.' );
+behavior_assert( 'A Verified Film' === Lunara_Journal_Fields::get( $first['post_id'], 'journal_primary_title' ), 'Primary title classification must persist.' );
+behavior_assert( '2026-08-12 15:54:00' === Lunara_Journal_Fields::get( $first['post_id'], 'journal_source_items' )[0]['source_published_at'], 'Full ingest must persist the normalized source publication date.' );
+behavior_assert( is_array( get_post_meta( $first['post_id'], 'journal_source_items', true ) ), 'Ingest must store source items as one plain array.' );
+behavior_assert( 0 === Lunara_Journal_Fields::get( $first['post_id'], 'journal_ready_for_review' ), 'A new draft must be stored as not ready for review.' );
 behavior_assert( 'run-42' === get_post_meta( $first['post_id'], '_lunara_dispatch_run_id', true ), 'Dispatch run provenance must persist.' );
 behavior_assert( false === strpos( get_post( $first['post_id'] )->post_content, 'class=' ) && false === strpos( get_post( $first['post_id'] )->post_content, 'style=' ), 'Actual ingestion must strip presentational attributes before inserting.' );
 $saved_validation = get_post_meta( $first['post_id'], '_lunara_journal_last_validation', true );
-behavior_assert( is_array( $saved_validation ) && isset( $saved_validation['checked_at'] ) && ( ! empty( $saved_validation['valid'] ) ? 'passed' : 'failed' ) === get_field( 'journal_validation_status', $first['post_id'] ), 'Validation state must come from the existing validator report, not HTML normalization.' );
+behavior_assert( is_array( $saved_validation ) && isset( $saved_validation['checked_at'] ) && ( ! empty( $saved_validation['valid'] ) ? 'passed' : 'failed' ) === Lunara_Journal_Fields::get( $first['post_id'], 'journal_validation_status' ), 'Validation state must come from the existing validator report, not HTML normalization.' );
 behavior_assert( 'test-model' === get_post_meta( $first['post_id'], '_lunara_journal_initial_model', true ), 'Sanitization must preserve the actual model.' );
 $unsafe_payload = $payload;
 $unsafe_payload['idempotency_key'] = 'unsafe-script-input';
@@ -473,4 +503,23 @@ $publish = Lunara_Journal_Fast_Desk::rest_publish_draft( $request );
 behavior_assert( ! is_wp_error( $publish ) && 'publish' === get_post_status( $first['post_id'] ), 'A valid approved draft publishes successfully.' );
 behavior_assert( current_time( 'mysql' ) === $GLOBALS['wp_posts'][$first['post_id']]->post_date && current_time( 'mysql', true ) === $GLOBALS['wp_posts'][$first['post_id']]->post_date_gmt, 'Publishing now resets an older draft date so it counts toward today.' );
 
-echo "Journal Foundation behavioral contracts passed: ingest locks, idempotency, and publish readback.\n";
+// The whole hand-off inside one plugin: the Dispatch bridge builds a payload
+// and the Journal ingest module stores it as a verified draft.
+$bridge_payload = Lunara_Dispatch_Journal_Ingest_Bridge::build_payload(
+    'A Dispatch Draft Filed Inside One Plugin',
+    '<h3>A Dispatch Draft Filed Inside One Plugin</h3><p>' . $words . '</p><p>Source context and editorial analysis.</p>',
+    array(
+        'run_id'   => 'run-unified-1',
+        'provider' => 'openai',
+        'model'    => 'test-model',
+        'items'    => array( array( 'title' => 'Source headline', 'url' => 'https://example.com/unified-source', 'source_label' => 'Example', 'description' => 'A source summary.', 'fingerprint' => 'unified-fingerprint' ) ),
+    )
+);
+behavior_assert( is_array( $bridge_payload ) && LUNARA_JOURNAL_FOUNDATION_VERSION === $bridge_payload['provenance']['dispatch_version'], 'A Dispatch payload must carry the plugin version as its provenance.' );
+$bridge_result = Lunara_Dispatch_Journal_Ingest_Bridge::ingest_payload( $bridge_payload );
+behavior_assert( ! is_wp_error( $bridge_result ), 'Dispatch could not file a draft through the Journal ingest module: ' . ( is_wp_error( $bridge_result ) ? $bridge_result->get_error_code() . ' ' . $bridge_result->get_error_message() : '' ) );
+behavior_assert( true === $bridge_result['created'] && 'journal' === get_post_type( $bridge_result['post_id'] ) && 'draft' === get_post_status( $bridge_result['post_id'] ), 'A Dispatch hand-off must create a Journal draft and nothing else.' );
+$bridge_repeat = Lunara_Dispatch_Journal_Ingest_Bridge::ingest_payload( $bridge_payload );
+behavior_assert( ! is_wp_error( $bridge_repeat ) && false === $bridge_repeat['created'] && $bridge_result['post_id'] === $bridge_repeat['post_id'], 'A repeated Dispatch hand-off must reuse the same draft.' );
+
+echo "Journal behavioral contracts passed: one-plugin bootstrap, Dispatch hand-off, ingest locks, idempotency, and publish readback.\n";

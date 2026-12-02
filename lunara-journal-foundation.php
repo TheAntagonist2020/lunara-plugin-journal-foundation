@@ -1,12 +1,14 @@
 <?php
 /**
- * Plugin Name: LUNARA FILM Journal Foundation
- * Description: Registers the LUNARA FILM Journal content model, ACF fields, draft-first scope-gated bridge, authoritative Control Plane, and Fast Journal Desk for Dispatch and ChatGPT.
- * Version: 1.5.5
- * Author: LUNARA FILM
+ * Plugin Name: Lunara Film Journal
+ * Plugin URI: https://lunarafilm.com
+ * Description: The Lunara Film Journal in one plugin: the Journal content model, its native editorial fields and editor box, the Control Plane, Journal Desk and draft-first scope-gated bridge, with the Dispatch automation that turns film-news sources into source-traceable Journal drafts. It needs no other plugin to run.
+ * Version: 4.0.0
+ * Author: Lunara Film
+ * License: GPL v2 or later
+ * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  * Requires at least: 6.4
  * Requires PHP: 7.4
- * Requires Plugins: advanced-custom-fields-pro
  * Text Domain: lunara-journal-foundation
  */
 
@@ -14,14 +16,84 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+// A second copy of this plugin in another folder must not load. Its classes
+// carry the same names, so loading it would stop the site. Say which two
+// folders hold a copy, then leave everything to the copy already running.
+if (
+    class_exists( 'Lunara_Journal_Foundation', false )
+    || ( defined( 'LUNARA_JOURNAL_FOUNDATION_FILE' ) && LUNARA_JOURNAL_FOUNDATION_FILE !== __FILE__ )
+) {
+    ( static function ( $skipped_file ) {
+        $running_file = defined( 'LUNARA_JOURNAL_FOUNDATION_FILE' ) ? (string) LUNARA_JOURNAL_FOUNDATION_FILE : '';
+        if ( '' === $running_file && class_exists( 'Lunara_Journal_Foundation', false ) ) {
+            $reflection   = new ReflectionClass( 'Lunara_Journal_Foundation' );
+            $running_file = (string) $reflection->getFileName();
+        }
+        $running_folder = '' !== $running_file ? basename( dirname( $running_file ) ) : 'unknown';
+        $skipped_folder = basename( dirname( $skipped_file ) );
+
+        add_action(
+            'admin_notices',
+            static function () use ( $running_file, $running_folder, $skipped_file, $skipped_folder ) {
+                if ( ! current_user_can( 'activate_plugins' ) ) {
+                    return;
+                }
+                // WordPress loads the plugin folders in sorted order, so the
+                // copy that runs can be the older one. The versions say which.
+                $running_version = defined( 'LUNARA_JOURNAL_FOUNDATION_VERSION' ) ? (string) LUNARA_JOURNAL_FOUNDATION_VERSION : '';
+                $skipped_header  = function_exists( 'get_file_data' ) ? get_file_data( $skipped_file, array( 'version' => 'Version' ) ) : array();
+                $skipped_version = isset( $skipped_header['version'] ) ? (string) $skipped_header['version'] : '';
+                $older_runs      = '' !== $running_version && '' !== $skipped_version && version_compare( $running_version, $skipped_version, '<' );
+
+                echo '<div class="notice notice-error"><p><strong>LUNARA FILM Journal Foundation is installed twice.</strong> ';
+                echo 'The copy in the plugin folder <code>' . esc_html( $running_folder ) . '</code>' . ( '' !== $running_version ? ' (version ' . esc_html( $running_version ) . ')' : '' ) . ' is running. ';
+                echo 'The copy in the plugin folder <code>' . esc_html( $skipped_folder ) . '</code>' . ( '' !== $skipped_version ? ' (version ' . esc_html( $skipped_version ) . ')' : '' ) . ' did not load. ';
+                if ( ! $older_runs ) {
+                    echo 'Deactivate and delete the copy you do not need.</p></div>';
+                    return;
+                }
+                echo 'The older copy is the one that runs, so this site does not have the newer code. Deactivate the older copy first. Then the newer copy loads. Delete the older copy after that.';
+                if ( '' !== $running_file && function_exists( 'plugin_basename' ) && function_exists( 'wp_nonce_url' ) ) {
+                    $plugin = plugin_basename( $running_file );
+                    $url    = wp_nonce_url( admin_url( 'plugins.php?action=deactivate&plugin=' . rawurlencode( $plugin ) ), 'deactivate-plugin_' . $plugin );
+                    echo ' <a href="' . esc_url( $url ) . '">Deactivate the copy in ' . esc_html( $running_folder ) . '</a>';
+                }
+                echo '</p></div>';
+            }
+        );
+    } )( __FILE__ );
+
+    return;
+}
+
+// One version for the whole plugin. Journal Foundation (1.x) and Dispatch
+// Automation (3.x) were separate plugins until 4.0.0; the number starts above
+// both so every stored minimum-version check still passes.
 if ( ! defined( 'LUNARA_JOURNAL_FOUNDATION_VERSION' ) ) {
-    define( 'LUNARA_JOURNAL_FOUNDATION_VERSION', '1.5.5' );
+    define( 'LUNARA_JOURNAL_FOUNDATION_VERSION', '4.0.0' );
 }
 if ( ! defined( 'LUNARA_JOURNAL_FOUNDATION_FILE' ) ) {
     define( 'LUNARA_JOURNAL_FOUNDATION_FILE', __FILE__ );
 }
 
+// Dispatch is part of this plugin. A copy of the retired standalone Dispatch
+// plugin that is still active loads before this file (WordPress loads active
+// plugins in path order) and has already declared the same classes. This
+// plugin then leaves its own Dispatch code unloaded for the request, works
+// with that copy as Journal Foundation always did, and asks the administrator
+// to deactivate it (render_dependency_notice()).
+if ( ! defined( 'LUNARA_JOURNAL_BUNDLED_DISPATCH' ) ) {
+    define( 'LUNARA_JOURNAL_BUNDLED_DISPATCH', ! defined( 'LUNARA_DISPATCH_VERSION' ) && ! class_exists( 'Lunara_Dispatch_Plugin', false ) );
+}
+if ( LUNARA_JOURNAL_BUNDLED_DISPATCH ) {
+    define( 'LUNARA_DISPATCH_VERSION', LUNARA_JOURNAL_FOUNDATION_VERSION );
+    define( 'LUNARA_DISPATCH_FILE', __FILE__ );
+    define( 'LUNARA_DISPATCH_DIR', plugin_dir_path( __FILE__ ) . 'includes/dispatch/' );
+    define( 'LUNARA_DISPATCH_URL', plugin_dir_url( __FILE__ ) . 'assets/dispatch/' );
+}
+
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-protocol.php';
+require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-fields.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-voice-exemplars.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-config-schema.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-migration.php';
@@ -41,10 +113,17 @@ require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-desk-a
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-story-wire.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-publishing.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-cadence.php';
+require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-autopublish.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-desk-rewriter.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-desk-app.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-automation.php';
+require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-meta-box.php';
 
+// This class is declared inside a condition on purpose. PHP declares a plain
+// top-level class before it runs the file, and OPcache does the same when it
+// loads the cached file. Either would stop the site before the duplicate-copy
+// guard above could run. A conditional class is declared only when reached.
+if ( ! class_exists( 'Lunara_Journal_Foundation', false ) ) :
 final class Lunara_Journal_Foundation {
     const VERSION             = LUNARA_JOURNAL_FOUNDATION_VERSION;
     const POST_TYPE           = 'journal';
@@ -74,12 +153,12 @@ final class Lunara_Journal_Foundation {
     private static $current_access_profile = null;
 
     /**
-     * Allowed ACF field names for REST bridge writes.
+     * Field names the REST bridge may write.
      * Anything not listed here is ignored.
      *
      * @return string[]
      */
-    private static function allowed_acf_fields() {
+    private static function allowed_fields() {
         return array(
             'journal_kicker',
             'journal_deck',
@@ -140,9 +219,6 @@ final class Lunara_Journal_Foundation {
         add_action( self::CRON_HOOK, array( __CLASS__, 'cron_scan_dispatch_posts' ) );
         add_action( 'manage_' . self::POST_TYPE . '_posts_columns', array( __CLASS__, 'admin_columns' ) );
         add_action( 'manage_' . self::POST_TYPE . '_posts_custom_column', array( __CLASS__, 'admin_column_content' ), 10, 2 );
-
-        add_action( 'acf/init', array( __CLASS__, 'register_acf_fields' ) );
-        add_filter( 'acf/settings/load_json', array( __CLASS__, 'acf_load_json_path' ) );
     }
 
     public static function activate() {
@@ -180,12 +256,39 @@ final class Lunara_Journal_Foundation {
         update_option( self::OPTION_SAFETY_VERSION, self::VERSION, false );
     }
 
+    /**
+     * Every cron hook this plugin schedules.
+     *
+     * @return string[]
+     */
+    public static function cron_hooks() {
+        return array(
+            self::CRON_HOOK,
+            Lunara_Journal_Cadence::HOOK,
+            Lunara_Journal_Publishing::HOOK,
+            Lunara_Journal_Publishing::DUE_HOOK,
+            Lunara_Journal_Notion_Sync::CRON_HOOK,
+            Lunara_Journal_Automation::OUTBOUND_CRON_HOOK,
+        );
+    }
+
     public static function deactivate() {
-        $timestamp = wp_next_scheduled( self::CRON_HOOK );
-        if ( $timestamp ) {
-            wp_clear_scheduled_hook( self::CRON_HOOK );
+        // Some events carry arguments. Unschedule by hook name so none is left.
+        foreach ( self::cron_hooks() as $hook ) {
+            wp_unschedule_hook( $hook );
         }
         flush_rewrite_rules();
+    }
+
+    /**
+     * True when the Dispatch code running in this request is this plugin's
+     * own. False only while the retired standalone Dispatch plugin is still
+     * active beside this one.
+     *
+     * @return bool
+     */
+    public static function dispatch_is_bundled() {
+        return defined( 'LUNARA_JOURNAL_BUNDLED_DISPATCH' ) && LUNARA_JOURNAL_BUNDLED_DISPATCH;
     }
 
     public static function render_dependency_notice() {
@@ -194,25 +297,24 @@ final class Lunara_Journal_Foundation {
         }
 
         $messages = array();
-        if ( ! function_exists( 'acf_add_local_field_group' ) ) {
-            $messages[] = 'ACF Pro must be active before the Journal editorial fields can be edited.';
-        }
-
-        if ( ! class_exists( 'Lunara_Dispatch_Plugin' ) ) {
-            $messages[] = 'Lunara Film Dispatch 3.2.0 or newer is required for automated draft collection and Fast Desk runs.';
-        } elseif ( ! defined( 'LUNARA_DISPATCH_VERSION' ) || version_compare( LUNARA_DISPATCH_VERSION, '3.2.0', '<' ) ) {
-            $messages[] = 'The active Lunara Film Dispatch version is not compatible. Install version 3.2.0 or newer.';
-        } elseif ( ! class_exists( 'Lunara_Dispatch_Control_Plane_Client' ) || ! method_exists( 'Lunara_Dispatch_Control_Plane_Client', 'supports_protocol' ) ) {
-            $messages[] = 'Lunara Film Dispatch is missing the required Journal protocol compatibility contract.';
-        } elseif ( ! Lunara_Dispatch_Control_Plane_Client::supports_protocol( Lunara_Journal_Protocol::VERSION ) ) {
-            $messages[] = 'Lunara Film Dispatch does not support Journal protocol ' . Lunara_Journal_Protocol::VERSION . '.';
+        if ( ! self::dispatch_is_bundled() ) {
+            // The retired standalone Dispatch plugin is still active and its
+            // code is the Dispatch running in this request.
+            $messages[] = 'The separate Lunara Film Dispatch Automation plugin is still active. Lunara Film Journal now includes Dispatch. Deactivate and delete the separate plugin; its settings, provider keys, sources and run history stay in place.';
+            if ( ! class_exists( 'Lunara_Dispatch_Plugin' ) || ! defined( 'LUNARA_DISPATCH_VERSION' ) || version_compare( LUNARA_DISPATCH_VERSION, '3.2.0', '<' ) ) {
+                $messages[] = 'Until then, the active separate Lunara Film Dispatch version is not compatible. Version 3.2.0 or newer is required.';
+            } elseif ( ! class_exists( 'Lunara_Dispatch_Control_Plane_Client' ) || ! method_exists( 'Lunara_Dispatch_Control_Plane_Client', 'supports_protocol' ) ) {
+                $messages[] = 'Until then, the separate Lunara Film Dispatch is missing the required Journal protocol compatibility contract.';
+            } elseif ( ! Lunara_Dispatch_Control_Plane_Client::supports_protocol( Lunara_Journal_Protocol::VERSION ) ) {
+                $messages[] = 'Until then, the separate Lunara Film Dispatch does not support Journal protocol ' . Lunara_Journal_Protocol::VERSION . '.';
+            }
         }
 
         if ( empty( $messages ) ) {
             return;
         }
 
-        echo '<div class="notice notice-error"><p><strong>LUNARA FILM Journal Foundation needs attention.</strong></p><ul>';
+        echo '<div class="notice notice-error"><p><strong>Lunara Film Journal needs attention.</strong></p><ul>';
         foreach ( $messages as $message ) {
             echo '<li>' . esc_html( $message ) . '</li>';
         }
@@ -324,10 +426,13 @@ final class Lunara_Journal_Foundation {
                 'map_meta_cap'        => true,
                 'hierarchical'        => false,
                 'has_archive'         => 'journal',
+                // The public model matches the theme's own registration, which
+                // served the site while this plugin was off: /journal/feed/
+                // routes, tags stay attached, and comments stay supported.
                 'rewrite'             => array(
                     'slug'       => 'journal',
                     'with_front' => false,
-                    'feeds'      => false,
+                    'feeds'      => true,
                     'pages'      => true,
                 ),
                 'query_var'           => 'journal',
@@ -337,13 +442,15 @@ final class Lunara_Journal_Foundation {
                     'author',
                     'thumbnail',
                     'excerpt',
+                    'comments',
                     'revisions',
-                    'custom-fields',
                 ),
-                'taxonomies'          => array( self::TAX_SECTION, self::TAX_TOPIC, self::TAX_LEGACY_TYPE ),
+                'taxonomies'          => array( self::TAX_SECTION, self::TAX_TOPIC, self::TAX_LEGACY_TYPE, 'post_tag' ),
                 'delete_with_user'    => false,
             )
         );
+
+        Lunara_Journal_Fields::register_meta();
     }
 
     private static function create_default_terms() {
@@ -365,620 +472,6 @@ final class Lunara_Journal_Foundation {
                 wp_insert_term( $section, self::TAX_SECTION );
             }
         }
-    }
-
-    public static function acf_load_json_path( $paths ) {
-        $paths[] = plugin_dir_path( __FILE__ ) . 'acf-json';
-        return $paths;
-    }
-
-    public static function register_acf_fields() {
-        if ( ! function_exists( 'acf_add_local_field_group' ) ) {
-            return;
-        }
-
-        acf_add_local_field_group( self::get_acf_field_group() );
-    }
-
-    private static function get_acf_field_group() {
-        return array(
-            'key'                   => 'group_lunara_journal_foundation',
-            'title'                 => 'LUNARA FILM Journal Editorial Control',
-            'fields'                => array(
-                array(
-                    'key'       => 'field_lunara_journal_tab_editorial',
-                    'label'     => 'Editorial',
-                    'name'      => '',
-                    'type'      => 'tab',
-                    'placement' => 'top',
-                ),
-                array(
-                    'key'           => 'field_lunara_journal_kicker',
-                    'label'         => 'Kicker',
-                    'name'          => 'journal_kicker',
-                    'type'          => 'text',
-                    'instructions'  => 'Small editorial label above the headline. Example: Trailer Watch, Awards Season, Industry Signal.',
-                    'required'      => 0,
-                    'wrapper'       => array( 'width' => '33' ),
-                    'maxlength'     => 80,
-                    'show_in_rest'  => 1,
-                ),
-                array(
-                    'key'           => 'field_lunara_journal_deck',
-                    'label'         => 'Deck',
-                    'name'          => 'journal_deck',
-                    'type'          => 'textarea',
-                    'instructions'  => 'One to two sentence reader-facing summary. This should not repeat the headline.',
-                    'required'      => 0,
-                    'wrapper'       => array( 'width' => '67' ),
-                    'rows'          => 3,
-                    'new_lines'     => '',
-                    'show_in_rest'  => 1,
-                ),
-                array(
-                    'key'           => 'field_lunara_journal_primary_section',
-                    'label'         => 'Primary Journal Section',
-                    'name'          => 'journal_primary_section',
-                    'type'          => 'taxonomy',
-                    'taxonomy'      => self::TAX_SECTION,
-                    'field_type'    => 'select',
-                    'allow_null'    => 1,
-                    'add_term'      => 1,
-                    'save_terms'    => 1,
-                    'load_terms'    => 1,
-                    'return_format' => 'id',
-                    'wrapper'       => array( 'width' => '33' ),
-                    'show_in_rest'  => 1,
-                ),
-                array(
-                    'key'           => 'field_lunara_journal_status',
-                    'label'         => 'Journal Workflow Status',
-                    'name'          => 'journal_status',
-                    'type'          => 'select',
-                    'instructions'  => 'Internal editorial workflow status. This never publishes the post by itself.',
-                    'required'      => 0,
-                    'choices'       => array(
-                        'dispatch_generated'   => 'Dispatch Generated',
-                        'needs_chatgpt_review' => 'Needs ChatGPT Review',
-                        'ready_for_editor'     => 'Ready for Editor',
-                        'editor_approved'      => 'Editor Approved',
-                        'published'            => 'Published',
-                        'held'                 => 'Held',
-                        'rejected'             => 'Rejected',
-                    ),
-                    'default_value' => 'needs_chatgpt_review',
-                    'allow_null'    => 0,
-                    'ui'            => 1,
-                    'return_format' => 'value',
-                    'wrapper'       => array( 'width' => '33' ),
-                    'show_in_rest'  => 1,
-                ),
-                array(
-                    'key'           => 'field_lunara_journal_item_type',
-                    'label'         => 'Journal Item Type',
-                    'name'          => 'journal_item_type',
-                    'type'          => 'select',
-                    'choices'       => array(
-                        'news'                => 'News',
-                        'trailer'             => 'Trailer Reaction',
-                        'casting_production'  => 'Casting & Production',
-                        'awards'              => 'Awards Season',
-                        'box_office'          => 'Box Office',
-                        'streaming'           => 'Streaming',
-                        'physical_media'      => 'Physical Media',
-                        'tv_streaming'        => 'TV & Streaming',
-                        'festival'            => 'Festival',
-                        'industry'            => 'Industry',
-                        'signal'              => 'Signal',
-                    ),
-                    'allow_null'    => 1,
-                    'ui'            => 1,
-                    'return_format' => 'value',
-                    'wrapper'       => array( 'width' => '34' ),
-                    'show_in_rest'  => 1,
-                ),
-                array(
-                    'key'           => 'field_lunara_journal_priority',
-                    'label'         => 'Priority',
-                    'name'          => 'journal_priority',
-                    'type'          => 'select',
-                    'choices'       => array(
-                        'low'      => 'Low',
-                        'normal'   => 'Normal',
-                        'high'     => 'High',
-                        'breaking' => 'Breaking',
-                    ),
-                    'default_value' => 'normal',
-                    'allow_null'    => 0,
-                    'ui'            => 1,
-                    'return_format' => 'value',
-                    'wrapper'       => array( 'width' => '33' ),
-                    'show_in_rest'  => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_tab_sources',
-                    'label'        => 'Sources',
-                    'name'         => '',
-                    'type'         => 'tab',
-                    'placement'    => 'top',
-                ),
-                array(
-                    'key'           => 'field_lunara_journal_source_items',
-                    'label'         => 'Source Items',
-                    'name'          => 'journal_source_items',
-                    'type'          => 'repeater',
-                    'instructions'  => 'Source material used by Dispatch and/or ChatGPT. At least one source URL is required before marking ready.',
-                    'required'      => 0,
-                    'layout'        => 'block',
-                    'button_label'  => 'Add Source',
-                    'min'           => 0,
-                    'max'           => 6,
-                    'show_in_rest'  => 1,
-                    'sub_fields'    => array(
-                        array(
-                            'key'          => 'field_lunara_journal_source_headline',
-                            'label'        => 'Source Headline',
-                            'name'         => 'source_headline',
-                            'type'         => 'text',
-                            'wrapper'      => array( 'width' => '50' ),
-                            'show_in_rest' => 1,
-                        ),
-                        array(
-                            'key'          => 'field_lunara_journal_source_publication',
-                            'label'        => 'Publication',
-                            'name'         => 'source_publication',
-                            'type'         => 'text',
-                            'wrapper'      => array( 'width' => '25' ),
-                            'show_in_rest' => 1,
-                        ),
-                        array(
-                            'key'          => 'field_lunara_journal_source_author',
-                            'label'        => 'Author',
-                            'name'         => 'source_author',
-                            'type'         => 'text',
-                            'wrapper'      => array( 'width' => '25' ),
-                            'show_in_rest' => 1,
-                        ),
-                        array(
-                            'key'          => 'field_lunara_journal_source_url',
-                            'label'        => 'Source URL',
-                            'name'         => 'source_url',
-                            'type'         => 'url',
-                            'wrapper'      => array( 'width' => '50' ),
-                            'show_in_rest' => 1,
-                        ),
-                        array(
-                            'key'            => 'field_lunara_journal_source_published_at',
-                            'label'          => 'Published At',
-                            'name'           => 'source_published_at',
-                            'type'           => 'date_time_picker',
-                            'display_format' => 'Y-m-d H:i',
-                            'return_format'  => 'Y-m-d H:i:s',
-                            'wrapper'        => array( 'width' => '25' ),
-                            'show_in_rest'   => 1,
-                        ),
-                        array(
-                            'key'           => 'field_lunara_journal_source_reliability',
-                            'label'         => 'Source Reliability',
-                            'name'          => 'source_reliability',
-                            'type'          => 'select',
-                            'choices'       => array(
-                                'primary'   => 'Primary / Official',
-                                'trade'     => 'Trade',
-                                'secondary' => 'Secondary',
-                                'social'    => 'Social',
-                                'unknown'   => 'Unknown',
-                            ),
-                            'default_value' => 'unknown',
-                            'ui'            => 1,
-                            'wrapper'       => array( 'width' => '25' ),
-                            'show_in_rest'  => 1,
-                        ),
-                        array(
-                            'key'          => 'field_lunara_journal_source_excerpt',
-                            'label'        => 'Source Excerpt / Notes',
-                            'name'         => 'source_excerpt',
-                            'type'         => 'textarea',
-                            'rows'         => 3,
-                            'new_lines'    => '',
-                            'show_in_rest' => 1,
-                        ),
-                    ),
-                ),
-                array(
-                    'key'       => 'field_lunara_journal_tab_film_context',
-                    'label'     => 'Film Context',
-                    'name'      => '',
-                    'type'      => 'tab',
-                    'placement' => 'top',
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_primary_title',
-                    'label'        => 'Primary Film / Series Title',
-                    'name'         => 'journal_primary_title',
-                    'type'         => 'text',
-                    'wrapper'      => array( 'width' => '45' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_primary_year',
-                    'label'        => 'Primary Year',
-                    'name'         => 'journal_primary_year',
-                    'type'         => 'number',
-                    'min'          => 1888,
-                    'max'          => 2100,
-                    'wrapper'      => array( 'width' => '15' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_people',
-                    'label'        => 'People Mentioned',
-                    'name'         => 'journal_people',
-                    'type'         => 'textarea',
-                    'instructions' => 'Directors, actors, executives, craftspeople, or critics involved. One per line is fine.',
-                    'rows'         => 4,
-                    'wrapper'      => array( 'width' => '40' ),
-                    'new_lines'    => '',
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_studios_platforms',
-                    'label'        => 'Studios / Platforms',
-                    'name'         => 'journal_studios_platforms',
-                    'type'         => 'text',
-                    'wrapper'      => array( 'width' => '50' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_trailer_url',
-                    'label'        => 'Trailer / Video URL',
-                    'name'         => 'journal_trailer_url',
-                    'type'         => 'url',
-                    'wrapper'      => array( 'width' => '50' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'       => 'field_lunara_journal_tab_chatgpt',
-                    'label'     => 'Dispatch / ChatGPT',
-                    'name'      => '',
-                    'type'      => 'tab',
-                    'placement' => 'top',
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_original_dispatch_copy',
-                    'label'        => 'Original Dispatch Copy',
-                    'name'         => 'journal_original_dispatch_copy',
-                    'type'         => 'textarea',
-                    'instructions' => 'Unedited original copy generated by Dispatch before ChatGPT/editorial revision.',
-                    'rows'         => 8,
-                    'new_lines'    => '',
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_editorial_angle',
-                    'label'        => 'Editorial Angle',
-                    'name'         => 'journal_editorial_angle',
-                    'type'         => 'textarea',
-                    'instructions' => 'The concrete reason this is worth publishing on LUNARA FILM.',
-                    'rows'         => 4,
-                    'new_lines'    => '',
-                    'wrapper'      => array( 'width' => '50' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_chatgpt_brief',
-                    'label'        => 'ChatGPT Brief',
-                    'name'         => 'journal_chatgpt_brief',
-                    'type'         => 'textarea',
-                    'instructions' => 'Instructions to ChatGPT for this item.',
-                    'rows'         => 4,
-                    'new_lines'    => '',
-                    'wrapper'      => array( 'width' => '50' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_chatgpt_revision_notes',
-                    'label'        => 'ChatGPT Revision Notes',
-                    'name'         => 'journal_chatgpt_revision_notes',
-                    'type'         => 'textarea',
-                    'rows'         => 5,
-                    'new_lines'    => '',
-                    'wrapper'      => array( 'width' => '70' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'            => 'field_lunara_journal_last_ai_reviewed_at',
-                    'label'          => 'Last AI Reviewed At',
-                    'name'           => 'journal_last_ai_reviewed_at',
-                    'type'           => 'date_time_picker',
-                    'display_format' => 'Y-m-d H:i',
-                    'return_format'  => 'Y-m-d H:i:s',
-                    'wrapper'        => array( 'width' => '30' ),
-                    'show_in_rest'   => 1,
-                ),
-                array(
-                    'key'           => 'field_lunara_journal_writer_source',
-                    'label'         => 'Writer Source',
-                    'name'          => 'journal_writer_source',
-                    'type'          => 'select',
-                    'instructions'  => 'Who originated the draft. This is attribution metadata only; it never changes the WordPress author.',
-                    'choices'       => array(
-                        'dispatch' => 'Dispatch Automation',
-                        'chatgpt'  => 'ChatGPT',
-                        'dalton'   => 'Dalton / Human',
-                        'mixed'    => 'Mixed',
-                        'unknown'  => 'Unknown',
-                    ),
-                    'default_value' => 'unknown',
-                    'allow_null'    => 0,
-                    'ui'            => 1,
-                    'return_format' => 'value',
-                    'wrapper'       => array( 'width' => '30' ),
-                    'show_in_rest'  => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_dispatch_actor',
-                    'label'        => 'Dispatch Actor',
-                    'name'         => 'journal_dispatch_actor',
-                    'type'         => 'text',
-                    'instructions' => 'Named integration profile that created or converted the draft.',
-                    'readonly'     => 1,
-                    'wrapper'      => array( 'width' => '35' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_ai_editor',
-                    'label'        => 'AI Editor',
-                    'name'         => 'journal_ai_editor',
-                    'type'         => 'text',
-                    'instructions' => 'Named integration profile that last revised the draft through the bridge.',
-                    'readonly'     => 1,
-                    'wrapper'      => array( 'width' => '35' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_human_reviewer',
-                    'label'        => 'Human Reviewer',
-                    'name'         => 'journal_human_reviewer',
-                    'type'         => 'text',
-                    'instructions' => 'Optional name of the human who reviewed the draft before publication.',
-                    'wrapper'      => array( 'width' => '30' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_last_bridge_actor',
-                    'label'        => 'Last Bridge Actor',
-                    'name'         => 'journal_last_bridge_actor',
-                    'type'         => 'text',
-                    'readonly'     => 1,
-                    'wrapper'      => array( 'width' => '35' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_last_bridge_client',
-                    'label'        => 'Last Bridge Client',
-                    'name'         => 'journal_last_bridge_client',
-                    'type'         => 'text',
-                    'readonly'     => 1,
-                    'wrapper'      => array( 'width' => '35' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_last_bridge_action',
-                    'label'        => 'Last Bridge Action',
-                    'name'         => 'journal_last_bridge_action',
-                    'type'         => 'text',
-                    'readonly'     => 1,
-                    'wrapper'      => array( 'width' => '30' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'            => 'field_lunara_journal_last_bridge_updated_at',
-                    'label'          => 'Last Bridge Updated At',
-                    'name'           => 'journal_last_bridge_updated_at',
-                    'type'           => 'date_time_picker',
-                    'display_format' => 'Y-m-d H:i',
-                    'return_format'  => 'Y-m-d H:i:s',
-                    'readonly'       => 1,
-                    'wrapper'        => array( 'width' => '30' ),
-                    'show_in_rest'   => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_bridge_audit_summary',
-                    'label'        => 'Bridge Audit Summary',
-                    'name'         => 'journal_bridge_audit_summary',
-                    'type'         => 'textarea',
-                    'rows'         => 3,
-                    'new_lines'    => '',
-                    'readonly'     => 1,
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'            => 'field_lunara_journal_dispatch_ingested_at',
-                    'label'          => 'Dispatch Ingested At',
-                    'name'           => 'journal_dispatch_ingested_at',
-                    'type'           => 'date_time_picker',
-                    'display_format' => 'Y-m-d H:i',
-                    'return_format'  => 'Y-m-d H:i:s',
-                    'readonly'       => 1,
-                    'wrapper'        => array( 'width' => '30' ),
-                    'show_in_rest'   => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_dispatch_conversion_notes',
-                    'label'        => 'Dispatch Conversion Notes',
-                    'name'         => 'journal_dispatch_conversion_notes',
-                    'type'         => 'textarea',
-                    'rows'         => 3,
-                    'new_lines'    => '',
-                    'readonly'     => 1,
-                    'wrapper'      => array( 'width' => '70' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'       => 'field_lunara_journal_tab_seo_social',
-                    'label'     => 'SEO / Social',
-                    'name'      => '',
-                    'type'      => 'tab',
-                    'placement' => 'top',
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_seo_title',
-                    'label'        => 'SEO Title',
-                    'name'         => 'journal_seo_title',
-                    'type'         => 'text',
-                    'maxlength'    => 70,
-                    'wrapper'      => array( 'width' => '50' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_seo_description',
-                    'label'        => 'SEO Description',
-                    'name'         => 'journal_seo_description',
-                    'type'         => 'textarea',
-                    'rows'         => 3,
-                    'maxlength'    => 180,
-                    'new_lines'    => '',
-                    'wrapper'      => array( 'width' => '50' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_social_x',
-                    'label'        => 'X / Typefully Draft',
-                    'name'         => 'journal_social_x',
-                    'type'         => 'textarea',
-                    'rows'         => 4,
-                    'maxlength'    => 280,
-                    'new_lines'    => '',
-                    'wrapper'      => array( 'width' => '50' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_social_typefully_notes',
-                    'label'        => 'Typefully Notes',
-                    'name'         => 'journal_social_typefully_notes',
-                    'type'         => 'textarea',
-                    'rows'         => 4,
-                    'new_lines'    => '',
-                    'wrapper'      => array( 'width' => '50' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'       => 'field_lunara_journal_tab_image',
-                    'label'     => 'Image',
-                    'name'      => '',
-                    'type'      => 'tab',
-                    'placement' => 'top',
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_image_source_url',
-                    'label'        => 'Image Source URL',
-                    'name'         => 'journal_image_source_url',
-                    'type'         => 'url',
-                    'wrapper'      => array( 'width' => '50' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_image_credit',
-                    'label'        => 'Image Credit',
-                    'name'         => 'journal_image_credit',
-                    'type'         => 'text',
-                    'wrapper'      => array( 'width' => '25' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_image_alt',
-                    'label'        => 'Image Alt Text',
-                    'name'         => 'journal_image_alt',
-                    'type'         => 'text',
-                    'wrapper'      => array( 'width' => '25' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'       => 'field_lunara_journal_tab_validation',
-                    'label'     => 'Validation',
-                    'name'      => '',
-                    'type'      => 'tab',
-                    'placement' => 'top',
-                ),
-                array(
-                    'key'           => 'field_lunara_journal_validation_status',
-                    'label'         => 'Validation Status',
-                    'name'          => 'journal_validation_status',
-                    'type'          => 'select',
-                    'choices'       => array(
-                        'unchecked' => 'Unchecked',
-                        'passed'    => 'Passed',
-                        'warnings'  => 'Warnings',
-                        'errors'    => 'Errors',
-                    ),
-                    'default_value' => 'unchecked',
-                    'ui'            => 1,
-                    'wrapper'       => array( 'width' => '25' ),
-                    'show_in_rest'  => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_ready_for_review',
-                    'label'        => 'Ready for Review',
-                    'name'         => 'journal_ready_for_review',
-                    'type'         => 'true_false',
-                    'ui'           => 1,
-                    'default_value'=> 0,
-                    'wrapper'      => array( 'width' => '25' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_bridge_locked',
-                    'label'        => 'Bridge Locked',
-                    'name'         => 'journal_bridge_locked',
-                    'type'         => 'true_false',
-                    'instructions' => 'When enabled, the ChatGPT bridge refuses updates to this entry.',
-                    'ui'           => 1,
-                    'default_value'=> 0,
-                    'wrapper'      => array( 'width' => '25' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_bridge_update_count',
-                    'label'        => 'Bridge Update Count',
-                    'name'         => 'journal_bridge_update_count',
-                    'type'         => 'number',
-                    'default_value'=> 0,
-                    'min'          => 0,
-                    'readonly'     => 1,
-                    'wrapper'      => array( 'width' => '25' ),
-                    'show_in_rest' => 1,
-                ),
-                array(
-                    'key'          => 'field_lunara_journal_validation_report',
-                    'label'        => 'Validation Report',
-                    'name'         => 'journal_validation_report',
-                    'type'         => 'textarea',
-                    'rows'         => 8,
-                    'new_lines'    => '',
-                    'readonly'     => 1,
-                    'show_in_rest' => 1,
-                ),
-            ),
-            'location'              => array(
-                array(
-                    array(
-                        'param'    => 'post_type',
-                        'operator' => '==',
-                        'value'    => self::POST_TYPE,
-                    ),
-                ),
-            ),
-            'menu_order'            => 0,
-            'position'              => 'normal',
-            'style'                 => 'default',
-            'label_placement'       => 'top',
-            'instruction_placement' => 'label',
-            'hide_on_screen'        => '',
-            'active'                => true,
-            'description'           => 'Editorial metadata, Dispatch source tracking, ChatGPT revision controls, and validation state for LUNARA FILM Journal entries.',
-            'show_in_rest'          => 1,
-        );
     }
 
     /**
@@ -1321,6 +814,20 @@ final class Lunara_Journal_Foundation {
         return 'read';
     }
 
+    /**
+     * Whether the caller of this request could also save this draft: a
+     * WordPress user who may edit it, or an access key with the update scope.
+     *
+     * @param int $post_id Journal post ID.
+     * @return bool
+     */
+    public static function caller_may_save_draft( $post_id ) {
+        if ( is_user_logged_in() ) {
+            return current_user_can( 'edit_post', (int) $post_id );
+        }
+        return is_array( self::$current_access_profile ) && self::profile_has_scope( self::$current_access_profile, 'update' );
+    }
+
     private static function profile_has_scope( array $profile, $scope ) {
         $scopes = isset( $profile['scopes'] ) && is_array( $profile['scopes'] ) ? $profile['scopes'] : array();
         return in_array( '*', $scopes, true ) || in_array( $scope, $scopes, true );
@@ -1342,7 +849,9 @@ final class Lunara_Journal_Foundation {
                 'plugin'                => 'LUNARA FILM Journal Foundation',
                 'version'               => self::VERSION,
                 'post_type_registered'  => post_type_exists( self::POST_TYPE ),
-                'acf_available'         => function_exists( 'acf_add_local_field_group' ),
+                // Kept for older clients. No Journal field depends on it.
+                'acf_available'         => function_exists( 'get_field' ),
+                'fields_native'         => true,
                 'dispatch_version'      => defined( 'LUNARA_DISPATCH_VERSION' ) ? LUNARA_DISPATCH_VERSION : '',
                 'dispatch_protocol_compatible' => class_exists( 'Lunara_Dispatch_Control_Plane_Client' )
                     && method_exists( 'Lunara_Dispatch_Control_Plane_Client', 'supports_protocol' )
@@ -1389,14 +898,14 @@ final class Lunara_Journal_Foundation {
                 'post_id'    => $post->ID,
                 'audit_log'  => get_post_meta( $post->ID, '_lunara_journal_bridge_log', false ),
                 'attribution'=> array(
-                    'writer_source'          => self::get_acf_value( 'journal_writer_source', $post->ID ),
-                    'dispatch_actor'         => self::get_acf_value( 'journal_dispatch_actor', $post->ID ),
-                    'ai_editor'              => self::get_acf_value( 'journal_ai_editor', $post->ID ),
-                    'human_reviewer'         => self::get_acf_value( 'journal_human_reviewer', $post->ID ),
-                    'last_bridge_actor'      => self::get_acf_value( 'journal_last_bridge_actor', $post->ID ),
-                    'last_bridge_client'     => self::get_acf_value( 'journal_last_bridge_client', $post->ID ),
-                    'last_bridge_action'     => self::get_acf_value( 'journal_last_bridge_action', $post->ID ),
-                    'last_bridge_updated_at' => self::get_acf_value( 'journal_last_bridge_updated_at', $post->ID ),
+                    'writer_source'          => self::field_value( 'journal_writer_source', $post->ID ),
+                    'dispatch_actor'         => self::field_value( 'journal_dispatch_actor', $post->ID ),
+                    'ai_editor'              => self::field_value( 'journal_ai_editor', $post->ID ),
+                    'human_reviewer'         => self::field_value( 'journal_human_reviewer', $post->ID ),
+                    'last_bridge_actor'      => self::field_value( 'journal_last_bridge_actor', $post->ID ),
+                    'last_bridge_client'     => self::field_value( 'journal_last_bridge_client', $post->ID ),
+                    'last_bridge_action'     => self::field_value( 'journal_last_bridge_action', $post->ID ),
+                    'last_bridge_updated_at' => self::field_value( 'journal_last_bridge_updated_at', $post->ID ),
                 ),
             )
         );
@@ -1458,7 +967,7 @@ final class Lunara_Journal_Foundation {
             return $post;
         }
 
-        if ( self::truthy( self::get_acf_value( 'journal_bridge_locked', $post->ID ) ) ) {
+        if ( self::truthy( self::field_value( 'journal_bridge_locked', $post->ID ) ) ) {
             return new WP_Error( 'lunara_bridge_locked', 'This Journal entry is bridge locked and cannot be updated through the API.', array( 'status' => 423 ) );
         }
 
@@ -1469,6 +978,18 @@ final class Lunara_Journal_Foundation {
 
         if ( isset( $body['status'] ) || isset( $body['post_status'] ) ) {
             return new WP_Error( 'lunara_bridge_no_status_change', 'The bridge does not accept post status changes. Publish, future, delete, and trash actions are refused.', array( 'status' => 400 ) );
+        }
+
+        // The primary section also sets the Journal Section term. Refuse a
+        // value that is not a section before anything is written.
+        foreach ( array( 'acf', 'fields' ) as $map_key ) {
+            if ( ! isset( $body[ $map_key ] ) || ! is_array( $body[ $map_key ] ) || ! array_key_exists( Lunara_Journal_Fields::PRIMARY_SECTION, $body[ $map_key ] ) ) {
+                continue;
+            }
+            $section = $body[ $map_key ][ Lunara_Journal_Fields::PRIMARY_SECTION ];
+            if ( ! in_array( $section, array( null, '', 0, '0', false ), true ) && ! Lunara_Journal_Fields::is_section_term( $section ) ) {
+                return new WP_Error( 'lunara_bridge_unknown_section', 'journal_primary_section must be the ID of an existing Journal Section. Nothing was saved.', array( 'status' => 400 ) );
+            }
         }
 
         $update = array( 'ID' => $post->ID );
@@ -1482,25 +1003,38 @@ final class Lunara_Journal_Foundation {
             $update['post_excerpt'] = sanitize_textarea_field( (string) $body['excerpt'] );
         }
 
-        if ( count( $update ) > 1 ) {
+        $edited = count( $update ) > 1;
+        if ( $edited ) {
             $result = wp_update_post( wp_slash( $update ), true );
             if ( is_wp_error( $result ) ) {
                 return $result;
             }
         }
 
-        if ( isset( $body['acf'] ) && is_array( $body['acf'] ) ) {
-            foreach ( $body['acf'] as $field_name => $value ) {
-                if ( in_array( $field_name, self::allowed_acf_fields(), true ) ) {
-                    self::update_acf_value( $field_name, self::sanitize_acf_value( $field_name, $value ), $post->ID );
+        // "fields" is the current key. "acf" is the older name for the same map.
+        foreach ( array( 'acf', 'fields' ) as $map_key ) {
+            if ( ! isset( $body[ $map_key ] ) || ! is_array( $body[ $map_key ] ) ) {
+                continue;
+            }
+            foreach ( $body[ $map_key ] as $field_name => $value ) {
+                if ( in_array( $field_name, self::allowed_fields(), true ) ) {
+                    self::set_field_value( $field_name, self::sanitize_field_value( $field_name, $value ), $post->ID );
+                    $edited = true;
                 }
             }
         }
 
-        $count = absint( self::get_acf_value( 'journal_bridge_update_count', $post->ID ) );
-        self::update_acf_value( 'journal_bridge_update_count', $count + 1, $post->ID );
-        self::update_acf_value( 'journal_last_ai_reviewed_at', current_time( 'mysql' ), $post->ID );
-        self::update_acf_value( 'journal_status', 'needs_chatgpt_review', $post->ID );
+        // A save of fields alone does not move the post's modified time. The
+        // automatic lane must still see that the draft changed after Dispatch
+        // checked it, also after a later validate or mark-ready call.
+        if ( $edited && class_exists( 'Lunara_Journal_Autopublish' ) ) {
+            Lunara_Journal_Autopublish::note_edit( $post->ID );
+        }
+
+        $count = absint( self::field_value( 'journal_bridge_update_count', $post->ID ) );
+        self::set_field_value( 'journal_bridge_update_count', $count + 1, $post->ID );
+        self::set_field_value( 'journal_last_ai_reviewed_at', current_time( 'mysql' ), $post->ID );
+        self::set_field_value( 'journal_status', 'needs_chatgpt_review', $post->ID );
         self::update_bridge_attribution_fields( $post->ID, 'update' );
         self::append_bridge_log( $post->ID, 'update', array( 'fields' => array_keys( $body ) ) );
 
@@ -1543,9 +1077,9 @@ final class Lunara_Journal_Foundation {
             );
         }
 
-        self::update_acf_value( 'journal_ready_for_review', 1, $post->ID );
-        self::update_acf_value( 'journal_status', 'ready_for_editor', $post->ID );
-        self::update_acf_value( 'journal_last_ai_reviewed_at', current_time( 'mysql' ), $post->ID );
+        self::set_field_value( 'journal_ready_for_review', 1, $post->ID );
+        self::set_field_value( 'journal_status', 'ready_for_editor', $post->ID );
+        self::set_field_value( 'journal_last_ai_reviewed_at', current_time( 'mysql' ), $post->ID );
         self::update_bridge_attribution_fields( $post->ID, 'mark-ready' );
         self::append_bridge_log( $post->ID, 'mark-ready', array( 'validation_status' => ! empty( $report['valid'] ) ? 'passed' : 'failed' ) );
 
@@ -1567,7 +1101,9 @@ final class Lunara_Journal_Foundation {
                 'rest_namespace'     => self::REST_NAMESPACE,
                 'token_header'       => 'X-Lunara-Bridge-Token',
                 'writable_core'      => array( 'title', 'content', 'excerpt' ),
-                'writable_acf'       => self::allowed_acf_fields(),
+                'writable_acf'       => self::allowed_fields(),
+                'writable_fields'    => self::allowed_fields(),
+                'fields_native'      => true,
                 'ingest_endpoint'    => rest_url( self::REST_NAMESPACE . '/dispatch/ingest' ),
                 'convert_endpoint'   => rest_url( self::REST_NAMESPACE . '/dispatch/convert' ),
                 'auto_convert'       => self::is_auto_convert_enabled(),
@@ -1651,12 +1187,12 @@ final class Lunara_Journal_Foundation {
         if ( is_wp_error( $section_set ) ) {
             return $section_set;
         }
-        self::update_acf_value( 'journal_primary_section', $section_id, $post_id );
-        if ( ! self::readback_values_match( $section_id, self::get_acf_value( 'journal_primary_section', $post_id ) ) ) {
+        self::set_field_value( 'journal_primary_section', $section_id, $post_id );
+        if ( ! self::readback_values_match( $section_id, self::field_value( 'journal_primary_section', $post_id ) ) ) {
             return new WP_Error( 'lunara_section_readback_failed', 'Journal primary section field could not be verified.' );
         }
-        if ( empty( self::get_acf_value( 'journal_item_type', $post_id ) ) ) {
-            self::update_acf_value( 'journal_item_type', self::item_type_from_section_name( $section_name ), $post_id );
+        if ( empty( self::field_value( 'journal_item_type', $post_id ) ) ) {
+            self::set_field_value( 'journal_item_type', self::item_type_from_section_name( $section_name ), $post_id );
         }
         $assigned_sections = wp_get_object_terms( $post_id, self::TAX_SECTION, array( 'fields' => 'ids' ) );
         if ( is_wp_error( $assigned_sections ) || ! in_array( (int) $section_id, array_map( 'intval', (array) $assigned_sections ), true ) ) {
@@ -1758,9 +1294,9 @@ final class Lunara_Journal_Foundation {
     }
 
     private static function prepare_post_for_response( WP_Post $post, $full ) {
-        $acf = array();
-        foreach ( self::allowed_acf_fields() as $field_name ) {
-            $acf[ $field_name ] = self::get_acf_value( $field_name, $post->ID );
+        $fields = array();
+        foreach ( self::allowed_fields() as $field_name ) {
+            $fields[ $field_name ] = self::field_value( $field_name, $post->ID );
         }
 
         $data = array(
@@ -1780,7 +1316,8 @@ final class Lunara_Journal_Foundation {
                 self::TAX_TOPIC   => wp_get_post_terms( $post->ID, self::TAX_TOPIC, array( 'fields' => 'names' ) ),
                 self::TAX_LEGACY_TYPE => wp_get_post_terms( $post->ID, self::TAX_LEGACY_TYPE, array( 'fields' => 'names' ) ),
             ),
-            'acf'            => $acf,
+            // The key keeps its older name. Clients read it.
+            'acf'            => $fields,
         );
 
         if ( $full ) {
@@ -1797,10 +1334,10 @@ final class Lunara_Journal_Foundation {
         $content  = (string) $post->post_content;
         $title    = (string) $post->post_title;
         $excerpt  = (string) $post->post_excerpt;
-        $acf      = array();
+        $fields   = array();
 
-        foreach ( self::allowed_acf_fields() as $field_name ) {
-            $acf[ $field_name ] = self::get_acf_value( $field_name, $post->ID );
+        foreach ( self::allowed_fields() as $field_name ) {
+            $fields[ $field_name ] = self::field_value( $field_name, $post->ID );
         }
 
         if ( '' === trim( $title ) ) {
@@ -1826,21 +1363,21 @@ final class Lunara_Journal_Foundation {
         // Curly quotes, em dashes and accents are correct UTF-8 and stay. Only flag
         // text that is actually damaged: lost characters (U+FFFD), stray control
         // bytes, or double-encoded mojibake such as "â€™" or "Ã©".
-        $text_subject = $title . "\n" . $excerpt . "\n" . $content . "\n" . (string) $acf['journal_seo_description'];
+        $text_subject = $title . "\n" . $excerpt . "\n" . $content . "\n" . (string) $fields['journal_seo_description'];
         if ( preg_match( '/\x{FFFD}|[\x{0080}-\x{009F}]|â€|Ã[\x{0080}-\x{00BF}]/u', $text_subject ) ) {
             $warnings[] = 'Damaged characters detected (for example "â€™", "Ã©" or "�"). Re-paste the text from the source.';
         }
 
-        $source_urls = self::extract_source_urls( $acf['journal_source_items'] );
+        $source_urls = self::extract_source_urls( $fields['journal_source_items'] );
         if ( empty( $source_urls ) ) {
             $errors[] = 'At least one source URL is required.';
         }
 
-        if ( empty( $acf['journal_seo_description'] ) ) {
+        if ( empty( $fields['journal_seo_description'] ) ) {
             $errors[] = 'SEO description is missing.';
         }
 
-        $primary_title = is_string( $acf['journal_primary_title'] ) ? trim( $acf['journal_primary_title'] ) : '';
+        $primary_title = is_string( $fields['journal_primary_title'] ) ? trim( $fields['journal_primary_title'] ) : '';
         if ( $primary_title && false !== stripos( wp_strip_all_tags( $content ), $primary_title ) ) {
             $em_pattern = '/<em>\s*' . preg_quote( $primary_title, '/' ) . '\s*<\/em>/i';
             if ( ! preg_match( $em_pattern, $content ) ) {
@@ -1904,26 +1441,20 @@ final class Lunara_Journal_Foundation {
         return array_values( array_unique( $urls ) );
     }
 
-    private static function get_acf_value( $field_name, $post_id ) {
-        if ( function_exists( 'get_field' ) ) {
-            return get_field( $field_name, $post_id );
-        }
-        return get_post_meta( $post_id, $field_name, true );
+    private static function field_value( $field_name, $post_id ) {
+        return Lunara_Journal_Fields::get( $post_id, $field_name );
     }
 
-    private static function update_acf_value( $field_name, $value, $post_id ) {
-        if ( function_exists( 'update_field' ) ) {
-            return update_field( $field_name, $value, $post_id );
-        }
-        return update_post_meta( $post_id, $field_name, $value );
+    private static function set_field_value( $field_name, $value, $post_id ) {
+        return Lunara_Journal_Fields::set( $post_id, $field_name, $value );
     }
 
-    private static function verify_acf_fields( $post_id, array $expected, array $field_names ) {
+    private static function verify_fields( $post_id, array $expected, array $field_names ) {
         foreach ( array_values( array_unique( $field_names ) ) as $field_name ) {
             if ( ! array_key_exists( $field_name, $expected ) ) {
                 return new WP_Error( 'lunara_missing_required_field', 'Required Journal field was not supplied: ' . $field_name );
             }
-            $actual = self::get_acf_value( $field_name, $post_id );
+            $actual = self::field_value( $field_name, $post_id );
             if ( ! self::readback_values_match( $expected[ $field_name ], $actual, $field_name ) ) {
                 return new WP_Error( 'lunara_field_readback_failed', 'Journal field readback failed: ' . $field_name );
             }
@@ -1943,10 +1474,10 @@ final class Lunara_Journal_Foundation {
             }
             return true;
         }
-        if ( self::is_boolean_acf_field( $field_name ) && in_array( $expected, array( false, 0, '0' ), true ) && in_array( $actual, array( false, 0, '0' ), true ) ) {
+        if ( self::is_boolean_field( $field_name ) && in_array( $expected, array( false, 0, '0' ), true ) && in_array( $actual, array( false, 0, '0' ), true ) ) {
             return true;
         }
-        if ( self::is_boolean_acf_field( $field_name ) && in_array( $expected, array( true, 1, '1' ), true ) && in_array( $actual, array( true, 1, '1' ), true ) ) {
+        if ( self::is_boolean_field( $field_name ) && in_array( $expected, array( true, 1, '1' ), true ) && in_array( $actual, array( true, 1, '1' ), true ) ) {
             return true;
         }
         if ( ( null === $expected || false === $expected || '' === $expected ) && ( null === $actual || false === $actual || '' === $actual ) ) {
@@ -1955,47 +1486,12 @@ final class Lunara_Journal_Foundation {
         return (string) $expected === (string) $actual;
     }
 
-    private static function is_boolean_acf_field( $field_name ) {
-        return in_array( $field_name, array( 'journal_ready_for_review', 'journal_bridge_locked' ), true );
+    private static function is_boolean_field( $field_name ) {
+        return Lunara_Journal_Fields::is_boolean( $field_name );
     }
 
-    private static function sanitize_acf_value( $field_name, $value ) {
-        if ( 'journal_source_items' === $field_name && is_array( $value ) ) {
-            $items = array();
-            foreach ( $value as $item ) {
-                if ( ! is_array( $item ) ) {
-                    continue;
-                }
-                $items[] = array(
-                    'source_headline'    => isset( $item['source_headline'] ) ? sanitize_text_field( $item['source_headline'] ) : '',
-                    'source_publication' => isset( $item['source_publication'] ) ? sanitize_text_field( $item['source_publication'] ) : '',
-                    'source_author'      => isset( $item['source_author'] ) ? sanitize_text_field( $item['source_author'] ) : '',
-                    'source_url'         => isset( $item['source_url'] ) ? esc_url_raw( $item['source_url'] ) : '',
-                    'source_published_at'=> isset( $item['source_published_at'] ) ? sanitize_text_field( $item['source_published_at'] ) : '',
-                    'source_reliability' => isset( $item['source_reliability'] ) ? sanitize_key( $item['source_reliability'] ) : 'unknown',
-                    'source_excerpt'     => isset( $item['source_excerpt'] ) ? sanitize_textarea_field( $item['source_excerpt'] ) : '',
-                );
-            }
-            return $items;
-        }
-
-        if ( is_bool( $value ) ) {
-            return $value ? 1 : 0;
-        }
-
-        if ( is_numeric( $value ) && in_array( $field_name, array( 'journal_primary_year', 'journal_bridge_update_count', 'journal_ready_for_review', 'journal_bridge_locked' ), true ) ) {
-            return absint( $value );
-        }
-
-        if ( in_array( $field_name, array( 'journal_trailer_url', 'journal_image_source_url' ), true ) ) {
-            return esc_url_raw( (string) $value );
-        }
-
-        if ( is_array( $value ) ) {
-            return array_map( 'sanitize_text_field', $value );
-        }
-
-        return sanitize_textarea_field( (string) $value );
+    private static function sanitize_field_value( $field_name, $value ) {
+        return Lunara_Journal_Fields::sanitize( $field_name, $value );
     }
 
     private static function sanitize_allowed_post_html( $html ) {
@@ -2010,6 +1506,32 @@ final class Lunara_Journal_Foundation {
 
     public static function current_bridge_actor_context() {
         return self::current_actor_context();
+    }
+
+    /**
+     * Run one internal job under a named actor, so the bridge log and the
+     * attribution fields say who acted. The label grants nothing: no scope
+     * or capability check reads it.
+     *
+     * @param string   $actor    Actor name for the log.
+     * @param string   $client   Client name for the log.
+     * @param callable $callback The job.
+     * @return mixed The callback result.
+     */
+    public static function with_internal_actor( $actor, $client, $callback ) {
+        $previous = self::$current_access_profile;
+        self::$current_access_profile = array(
+            'id'     => 'internal',
+            'actor'  => sanitize_text_field( (string) $actor ),
+            'client' => sanitize_text_field( (string) $client ),
+            'auth'   => 'internal',
+            'scopes' => array(),
+        );
+        try {
+            return call_user_func( $callback );
+        } finally {
+            self::$current_access_profile = $previous;
+        }
     }
 
     public static function record_bridge_log_entry( $post_id, $action, $context = array() ) {
@@ -2041,24 +1563,24 @@ final class Lunara_Journal_Foundation {
         $actor  = $actor_context['actor'];
         $client = $actor_context['client'];
 
-        self::update_acf_value( 'journal_last_bridge_actor', $actor, $post_id );
-        self::update_acf_value( 'journal_last_bridge_client', $client, $post_id );
-        self::update_acf_value( 'journal_last_bridge_action', sanitize_key( $action ), $post_id );
-        self::update_acf_value( 'journal_last_bridge_updated_at', current_time( 'mysql' ), $post_id );
+        self::set_field_value( 'journal_last_bridge_actor', $actor, $post_id );
+        self::set_field_value( 'journal_last_bridge_client', $client, $post_id );
+        self::set_field_value( 'journal_last_bridge_action', sanitize_key( $action ), $post_id );
+        self::set_field_value( 'journal_last_bridge_updated_at', current_time( 'mysql' ), $post_id );
 
         if ( in_array( sanitize_key( $action ), array( 'update', 'mark-ready', 'validate' ), true ) ) {
-            self::update_acf_value( 'journal_ai_editor', $actor, $post_id );
-            if ( ! self::get_acf_value( 'journal_writer_source', $post_id ) || 'unknown' === self::get_acf_value( 'journal_writer_source', $post_id ) ) {
-                self::update_acf_value( 'journal_writer_source', 'mixed', $post_id );
+            self::set_field_value( 'journal_ai_editor', $actor, $post_id );
+            if ( ! self::field_value( 'journal_writer_source', $post_id ) || 'unknown' === self::field_value( 'journal_writer_source', $post_id ) ) {
+                self::set_field_value( 'journal_writer_source', 'mixed', $post_id );
             }
         }
 
         if ( in_array( sanitize_key( $action ), array( 'ingest', 'auto-convert' ), true ) ) {
-            self::update_acf_value( 'journal_dispatch_actor', $actor, $post_id );
-            self::update_acf_value( 'journal_writer_source', 'dispatch', $post_id );
+            self::set_field_value( 'journal_dispatch_actor', $actor, $post_id );
+            self::set_field_value( 'journal_writer_source', 'dispatch', $post_id );
         }
 
-        self::update_acf_value(
+        self::set_field_value(
             'journal_bridge_audit_summary',
             sprintf( 'Last bridge action: %s by %s via %s at %s', sanitize_key( $action ), $actor, $client, current_time( 'mysql' ) ),
             $post_id
@@ -2484,16 +2006,16 @@ final class Lunara_Journal_Foundation {
         }
 
         $payload = self::payload_from_legacy_post( $journal, $legacy_categories );
-        foreach ( $payload['acf'] as $field_name => $value ) {
-            self::update_acf_value( $field_name, $value, $post_id );
+        foreach ( $payload['fields'] as $field_name => $value ) {
+            self::set_field_value( $field_name, $value, $post_id );
         }
         $required_fields = array( 'journal_deck', 'journal_status', 'journal_item_type', 'journal_original_dispatch_copy', 'journal_seo_description', 'journal_ready_for_review', 'journal_dispatch_conversion_notes' );
-        if ( ! empty( $payload['acf']['journal_source_items'] ) ) {
+        if ( ! empty( $payload['fields']['journal_source_items'] ) ) {
             $required_fields[] = 'journal_source_items';
         }
-        $acf_readback = self::verify_acf_fields( $post_id, $payload['acf'], $required_fields );
-        if ( is_wp_error( $acf_readback ) ) {
-            return self::fail_conversion( $post_id, $acf_readback->get_error_message() );
+        $field_readback = self::verify_fields( $post_id, $payload['fields'], $required_fields );
+        if ( is_wp_error( $field_readback ) ) {
+            return self::fail_conversion( $post_id, $field_readback->get_error_message() );
         }
 
         $term_result = self::set_journal_terms_from_payload( $post_id, $payload );
@@ -2503,12 +2025,12 @@ final class Lunara_Journal_Foundation {
         self::disable_jetpack_publicize_for_post( $post_id );
 
         $report = self::validate_journal_post( get_post( $post_id ) );
-        self::update_acf_value( 'journal_validation_status', $report['status'], $post_id );
+        self::set_field_value( 'journal_validation_status', $report['status'], $post_id );
         // Meta saves strip backslashes, which broke this JSON (\" and \u2019) and
         // failed the readback check. Slash it, and keep Unicode literal.
         $validation_report = wp_slash( wp_json_encode( $report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) );
-        self::update_acf_value( 'journal_validation_report', $validation_report, $post_id );
-        $validation_readback = self::verify_acf_fields( $post_id, array(
+        self::set_field_value( 'journal_validation_report', $validation_report, $post_id );
+        $validation_readback = self::verify_fields( $post_id, array(
             'journal_validation_status' => $report['status'],
             'journal_validation_report' => $validation_report,
         ), array( 'journal_validation_status', 'journal_validation_report' ) );
@@ -2590,7 +2112,7 @@ final class Lunara_Journal_Foundation {
             'section'        => $section,
             'topics'         => $topics,
             'featured_media' => $thumbnail_id,
-            'acf'            => array(
+            'fields'         => array(
                 'journal_deck'                      => $excerpt ? $excerpt : self::make_plaintext_excerpt( $content, 260 ),
                 'journal_status'                    => 'needs_chatgpt_review',
                 'journal_item_type'                 => self::item_type_from_section_name( $section ),
@@ -2743,7 +2265,7 @@ final class Lunara_Journal_Foundation {
         ?>
         <div class="wrap">
             <h1>LUNARA FILM Journal Bridge</h1>
-            <p>This plugin registers the <strong>Journal</strong> custom post type, ACF editorial fields, and draft-first scope-gated REST endpoints for Dispatch/ChatGPT review.</p>
+            <p>This plugin registers the <strong>Journal</strong> custom post type, its native editorial fields, and draft-first scope-gated REST endpoints for Dispatch/ChatGPT review.</p>
 
             <?php if ( is_array( $new_key ) && ! empty( $new_key['token'] ) ) : ?>
                 <div class="notice notice-success" style="padding:12px 16px;max-width:900px;">
@@ -2993,14 +2515,15 @@ final class Lunara_Journal_Foundation {
 
     public static function admin_column_content( $column, $post_id ) {
         if ( 'journal_status' === $column ) {
-            echo esc_html( (string) self::get_acf_value( 'journal_status', $post_id ) );
+            echo esc_html( (string) self::field_value( 'journal_status', $post_id ) );
         }
 
         if ( 'journal_ready' === $column ) {
-            echo self::truthy( self::get_acf_value( 'journal_ready_for_review', $post_id ) ) ? 'Yes' : 'No';
+            echo self::truthy( self::field_value( 'journal_ready_for_review', $post_id ) ) ? 'Yes' : 'No';
         }
     }
 }
+endif;
 
 Lunara_Journal_Foundation::bootstrap();
 Lunara_Journal_Ingest::bootstrap();
@@ -3012,9 +2535,39 @@ Lunara_Journal_Desk_API::bootstrap();
 Lunara_Journal_Story_Wire::bootstrap();
 Lunara_Journal_Publishing::bootstrap();
 Lunara_Journal_Cadence::bootstrap();
+Lunara_Journal_Autopublish::bootstrap();
 Lunara_Journal_Desk_Rewriter::bootstrap();
 Lunara_Journal_Desk_App::bootstrap();
 Lunara_Journal_Automation::bootstrap();
+Lunara_Journal_Meta_Box::bootstrap();
 register_activation_hook( __FILE__, array( 'Lunara_Journal_Foundation', 'activate' ) );
 register_activation_hook( __FILE__, array( 'Lunara_Journal_Control_Plane', 'activate' ) );
+register_activation_hook( __FILE__, array( 'Lunara_Journal_Autopublish', 'activate' ) );
 register_deactivation_hook( __FILE__, array( 'Lunara_Journal_Foundation', 'deactivate' ) );
+
+// Dispatch loads after the Journal classes it reads its runtime from, and its
+// activation follows the Control Plane's so the first schedule comes from the
+// active configuration.
+if ( LUNARA_JOURNAL_BUNDLED_DISPATCH ) {
+    require_once LUNARA_DISPATCH_DIR . 'class-control-plane-client.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-publish-gate.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-health.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-journal-ingest-bridge.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-prompts.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-sources.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-blocks.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-cadence.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-plugin.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-pitches.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-site-studio.php';
+    if ( is_admin() ) {
+        require_once LUNARA_DISPATCH_DIR . 'class-admin.php';
+    }
+
+    register_activation_hook( __FILE__, array( 'Lunara_Dispatch_Plugin', 'on_activate' ) );
+    register_deactivation_hook( __FILE__, array( 'Lunara_Dispatch_Plugin', 'on_deactivate' ) );
+
+    add_action( 'plugins_loaded', array( 'Lunara_Dispatch_Plugin', 'instance' ) );
+    Lunara_Dispatch_Pitches::bootstrap();
+    Lunara_Dispatch_Health::bootstrap();
+}

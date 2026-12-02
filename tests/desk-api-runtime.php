@@ -93,7 +93,6 @@ function get_post( $id ) { return 42 === (int) $id ? clone $GLOBALS['desk_post']
 function get_post_status( $post ) { return $post instanceof WP_Post ? $post->post_status : $GLOBALS['desk_post']->post_status; }
 function get_post_meta( $id, $key = '', $single = false ) { $meta = $GLOBALS['desk_meta'][$id] ?? array(); return '' === $key ? $meta : ( $single ? ( $meta[$key][0] ?? '' ) : ( $meta[$key] ?? array() ) ); }
 function update_post_meta( $id, $key, $value ) { $GLOBALS['desk_meta'][$id][$key] = array( $value ); $GLOBALS['desk_writes']++; return true; }
-function update_field( $key, $value, $id ) { return update_post_meta( $id, $key, $value ); }
 function get_post_thumbnail_id( $id ) { return $GLOBALS['desk_thumbnail'] ?? 9; }
 function set_post_thumbnail( $id, $image ) { $GLOBALS['desk_thumbnail'] = $image; $GLOBALS['desk_writes']++; return true; }
 function wp_attachment_is_image( $id ) { return in_array( $id, array(9,15), true ); }

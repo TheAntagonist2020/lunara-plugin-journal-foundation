@@ -36,6 +36,8 @@ $brand_lint_keep = array(
 	),
 	'includes/class-lunara-journal-ingest.php'     => array( '=Lunara Dispatch Automation' => 1 ),
 	'includes/class-lunara-journal-provenance.php' => array( '=Lunara Dispatch Automation' => 3 ),
+	// Dispatch hands the same stored provenance actor to the ingest module.
+	'includes/dispatch/class-journal-ingest-bridge.php' => array( '=Lunara Dispatch Automation' => 1 ),
 	// The Desk wordmark already reads LUNARA FILM: the second word is its own span.
 	'assets/desk/desk.js'                          => array( '<span class="brand-name">LUNARA</span><span class="brand-sub">FILM</span>' => 1 ),
 );
@@ -303,7 +305,8 @@ function brand_lint_tree( $root, $main, array $keep, array $skip ) {
 				if ( ! $file->isDir() ) {
 					return true;
 				}
-				$relative = ltrim( substr( $file->getPathname(), strlen( $root ) ), '/' );
+				// Windows returns backslashes; the skip list uses forward slashes.
+				$relative = ltrim( str_replace( '\\', '/', substr( $file->getPathname(), strlen( $root ) ) ), '/' );
 				return ! in_array( $relative, $skip, true ) && ! in_array( $file->getFilename(), array( '.git', 'node_modules', 'vendor' ), true );
 			}
 		)
@@ -316,7 +319,7 @@ function brand_lint_tree( $root, $main, array $keep, array $skip ) {
 
 	$used = array();
 	foreach ( $paths as $path ) {
-		$relative = ltrim( substr( $path, strlen( $root ) ), '/' );
+		$relative = ltrim( str_replace( '\\', '/', substr( $path, strlen( $root ) ) ), '/' );
 		$found    = brand_lint_file_pieces( $path );
 		if ( null === $found ) {
 			continue;

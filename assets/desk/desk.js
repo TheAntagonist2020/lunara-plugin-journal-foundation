@@ -278,11 +278,13 @@
     try{state.settings=await api('journal/app/settings',body);state.settingsEdit=clone(state.settings);state.formDirty=false;state.removedSources=[];notify(kind==='voice'?'Voice saved. Dispatch and revisions now use these instructions.':'Sources and story selection saved.');}
     catch(error){handleError(error);}finally{state.busy='';render();}
   }
-  // Pitches live in Lunara Dispatch (3.3.0+). The Desk reads and decides them
-  // over Dispatch's REST routes with this same WordPress session; nothing is
-  // written until a pitch is approved, and approval only ever makes a draft.
+  // Pitches live in the Dispatch half of this plugin. The Desk reads and decides
+  // them over Dispatch's REST routes with this same WordPress session; nothing
+  // is written until a pitch is approved, and approval only ever makes a draft.
+  // The routes are missing only while an old standalone Dispatch plugin is
+  // still active in place of the one this plugin carries.
   function pitchUnavailableMessage(error){
-    if(error&&error.code==='rest_no_route')return 'Pitches need Lunara Film Dispatch 3.3.0 or later. Update Dispatch in WordPress, then refresh.';
+    if(error&&error.code==='rest_no_route')return 'Pitches need the Dispatch that is part of Lunara Film Journal. Deactivate the separate Lunara Film Dispatch plugin in WordPress, then refresh.';
     return error&&error.message||'Pitches could not be loaded.';
   }
   async function loadPitches(quiet){
