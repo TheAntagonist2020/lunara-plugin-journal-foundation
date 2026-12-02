@@ -25,6 +25,7 @@ $GLOBALS['wp_autoload']  = array();
 $GLOBALS['wp_transient'] = array();
 $GLOBALS['wp_ttl']       = array();
 $GLOBALS['wp_events']    = array();
+$GLOBALS['wp_single_events'] = array();
 $GLOBALS['wp_routes']    = array();
 $GLOBALS['wp_redirect']  = '';
 $GLOBALS['wp_is_admin']  = false;
@@ -215,7 +216,7 @@ function wp_doing_cron() { return $GLOBALS['wp_is_cron']; }
 
 function wp_next_scheduled( $hook ) { return isset( $GLOBALS['wp_events'][ $hook ] ) ? $GLOBALS['wp_events'][ $hook ]['at'] : false; }
 function wp_schedule_event( $at, $recurrence, $hook ) { $GLOBALS['wp_events'][ $hook ] = array( 'at' => $at, 'recurrence' => $recurrence ); return true; }
-function wp_schedule_single_event() { return true; }
+function wp_schedule_single_event( $at, $hook, $args = array() ) { $GLOBALS['wp_single_events'][] = array( 'hook' => $hook, 'args' => $args ); return true; }
 function wp_unschedule_hook( $hook ) { unset( $GLOBALS['wp_events'][ $hook ] ); return 0; }
 function wp_clear_scheduled_hook( $hook ) { unset( $GLOBALS['wp_events'][ $hook ] ); return 0; }
 
@@ -343,15 +344,32 @@ function get_posts( $args ) {
 }
 
 // Post meta, shaped like WordPress: key => list of values, unslashed on write.
-function update_post_meta( $post_id, $key, $value ) { $GLOBALS['wp_meta'][ $post_id ][ $key ] = array( wp_unslash( $value ) ); return true; }
-function add_post_meta( $post_id, $key, $value ) { $GLOBALS['wp_meta'][ $post_id ][ $key ][] = wp_unslash( $value ); return true; }
+// The meta actions fire as in WordPress: no action when the stored value is unchanged or the row is absent.
+function update_post_meta( $post_id, $key, $value ) {
+    $value  = wp_unslash( $value );
+    $exists = isset( $GLOBALS['wp_meta'][ $post_id ][ $key ] );
+    if ( $exists && array( $value ) === $GLOBALS['wp_meta'][ $post_id ][ $key ] ) { return false; }
+    $GLOBALS['wp_meta'][ $post_id ][ $key ] = array( $value );
+    do_action( $exists ? 'updated_post_meta' : 'added_post_meta', 1, $post_id, $key, $value );
+    return true;
+}
+function add_post_meta( $post_id, $key, $value ) {
+    $GLOBALS['wp_meta'][ $post_id ][ $key ][] = wp_unslash( $value );
+    do_action( 'added_post_meta', 1, $post_id, $key, wp_unslash( $value ) );
+    return true;
+}
 function get_post_meta( $post_id, $key = '', $single = false ) {
     $all = isset( $GLOBALS['wp_meta'][ $post_id ] ) ? $GLOBALS['wp_meta'][ $post_id ] : array();
     if ( '' === $key ) { return $all; }
     if ( ! isset( $all[ $key ] ) ) { return $single ? '' : array(); }
     return $single ? $all[ $key ][0] : $all[ $key ];
 }
-function delete_post_meta( $post_id, $key ) { unset( $GLOBALS['wp_meta'][ $post_id ][ $key ] ); return true; }
+function delete_post_meta( $post_id, $key ) {
+    $exists = isset( $GLOBALS['wp_meta'][ $post_id ][ $key ] );
+    unset( $GLOBALS['wp_meta'][ $post_id ][ $key ] );
+    if ( $exists ) { do_action( 'deleted_post_meta', array( 1 ), $post_id, $key, '' ); }
+    return $exists;
+}
 function seed_meta( $post_id, array $meta ) {
     foreach ( $meta as $key => $value ) { $GLOBALS['wp_meta'][ $post_id ][ $key ] = array( $value ); }
 }
@@ -366,7 +384,7 @@ function register_taxonomy_for_object_type() { return true; }
 function register_post_meta() { return true; }
 function register_rest_route( $namespace, $route, $args ) { $GLOBALS['wp_routes'][ $namespace . $route ] = $args; return true; }
 
-function set_post_thumbnail( $post_id, $attachment_id ) { $GLOBALS['wp_meta'][ $post_id ]['_thumbnail_id'] = array( (int) $attachment_id ); return true; }
+function set_post_thumbnail( $post_id, $attachment_id ) { return update_post_meta( $post_id, '_thumbnail_id', (int) $attachment_id ); }
 function get_post_thumbnail_id( $post_id ) { return (int) get_post_meta( $post_id, '_thumbnail_id', true ); }
 function get_post_mime_type( $post_id ) { $post = get_post( $post_id ); return $post ? $post->post_mime_type : ''; }
 function wp_get_attachment_url( $post_id ) { return get_post( $post_id ) ? 'https://example.com/uploads/' . (int) $post_id . '.jpg' : false; }
@@ -429,8 +447,8 @@ function dispatch_draft( $id, array $meta = array(), array $post = array() ) {
         // WordPress stores no modified time for a draft that was filed and never saved.
         'post_modified_gmt' => '0000-00-00 00:00:00',
     ), $post ) );
-    $GLOBALS['wp_meta'][ $id ] = array();
-    set_post_thumbnail( $id, 99 );
+    // Seeded with no meta action, as rows that were stored before this request.
+    $GLOBALS['wp_meta'][ $id ] = array( '_thumbnail_id' => array( 99 ) );
     seed_meta( $id, array_merge( array(
         'journal_deck'                      => 'A deck.',
         'journal_seo_description'           => 'A search description.',
@@ -1057,6 +1075,50 @@ lane_assert( get_post( 99 ) instanceof WP_Post && 'attachment' === get_post( 99 
 lane_assert( 'published' === $row['decision'] && in_array( 'image_detached_theme_guard', $row['reasons'], true ) && false !== strpos( $row['note'], 'does not match the story' ), 'The log row must record that the image was unlinked, and why.' );
 $detached = get_post_meta( 700, '_lunara_journal_autopublish_detached_image', true );
 lane_assert( is_array( $detached ) && 99 === $detached['attachment_id'], 'The entry must remember which image was unlinked.' );
+
+// The unlink must not start a draft validation. The entry is public a moment
+// later, so a "failed" verdict and a "needs attention" alarm would both be false.
+putenv( 'LUNARA_IFTTT_WEBHOOK_KEY=runtime-test-key' );
+function attention_alarms() {
+    $alarms = array();
+    foreach ( $GLOBALS['wp_single_events'] as $event ) {
+        if ( isset( $event['args'][0] ) && 'lunara_needs_attention' === $event['args'][0] ) { $alarms[] = (int) $event['args'][1]['context']['post_id']; }
+    }
+    return $alarms;
+}
+function end_request() { fire_for( 'shutdown', array( 'Lunara_Journal_Automation' ) ); }
+reset_site( 'on' );
+$GLOBALS['wp_single_events'] = array();
+dispatch_draft( 706, array( 'journal_validation_status' => 'passed' ) );
+$GLOBALS['theme_guard'][706] = 'Blocked placeholder filename.';
+tick_at( '2026-12-01 09:00:00' );
+end_request();
+lane_assert( 'publish' === status_of( 706 ) && 0 === get_post_thumbnail_id( 706 ), 'Fixture: the lane unlinked the rejected picture and published the entry.' );
+lane_assert( 'passed' === Lunara_Journal_Fields::get( 706, 'journal_validation_status' ), 'An entry the lane published without its rejected picture must not be stamped as failed. Got: ' . Lunara_Journal_Fields::get( 706, 'journal_validation_status' ) );
+lane_assert( array() === attention_alarms(), 'A public entry needs no attention. The lane must not queue an alarm for it.' );
+
+// When the publish does not hold, the draft is left with no picture. Then the verdict and the alarm are true.
+reset_site( 'on' );
+$GLOBALS['wp_single_events'] = array();
+dispatch_draft( 707, array( 'journal_validation_status' => 'passed' ) );
+$GLOBALS['theme_guard'][707]    = 'Blocked placeholder filename.';
+$GLOBALS['revert_publish'][707] = 'A second guard turned the entry back.';
+tick_at( '2026-12-01 09:00:00' );
+end_request();
+lane_assert( 'draft' === status_of( 707 ) && 0 === get_post_thumbnail_id( 707 ), 'Fixture: the picture was unlinked and a guard turned the publish back.' );
+lane_assert( 'failed' === Lunara_Journal_Fields::get( 707, 'journal_validation_status' ) && array( 707 ) === attention_alarms(), 'A draft that lost its picture and did not go out must read as failed and raise one alarm.' );
+
+// The validator checks whether a draft is ready. A public entry is not judged by it.
+reset_site( 'on' );
+$GLOBALS['wp_single_events'] = array();
+$GLOBALS['wp_posts'][98] = new WP_Post( array( 'ID' => 98, 'post_type' => 'attachment', 'post_status' => 'inherit', 'post_mime_type' => 'image/jpeg' ) );
+dispatch_draft( 708, array( 'journal_validation_status' => 'passed' ), array( 'post_status' => 'publish' ) );
+dispatch_draft( 709, array( 'journal_validation_status' => 'passed' ), array( 'post_status' => 'publish' ) );
+set_post_thumbnail( 708, 98 );
+update_post_meta( 709, 'journal_validation_status', 'failed' );
+end_request();
+lane_assert( 'passed' === Lunara_Journal_Fields::get( 708, 'journal_validation_status' ), 'A new picture on a public entry must not rewrite its verdict as a failed draft.' );
+lane_assert( array() === attention_alarms(), 'A public entry never raises a draft alarm.' );
 
 reset_site( 'on' );
 dispatch_draft( 701 );

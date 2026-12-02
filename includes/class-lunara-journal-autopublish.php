@@ -24,6 +24,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/class-lunara-journal-fields.php';
+require_once __DIR__ . '/class-lunara-journal-image-revalidate.php';
 
 final class Lunara_Journal_Autopublish {
     const OPTION_MODE   = 'lunara_journal_autopublish_mode';
@@ -654,7 +655,26 @@ final class Lunara_Journal_Autopublish {
      */
     private static function publish_one( $post_id, DateTimeImmutable $now, array $policy ) {
         $post_id = (int) $post_id;
-        $result  = Lunara_Journal_Desk_API::with_post_lock( $post_id, static function () use ( $post_id, $now, $policy ) {
+        // The lane answers for a picture it unlinks. See Lunara_Journal_Image_Revalidate::hold().
+        $picture_before = absint( get_post_thumbnail_id( $post_id ) );
+        Lunara_Journal_Image_Revalidate::hold( $post_id );
+        try {
+            $result = self::publish_locked( $post_id, $now, $policy );
+        } finally {
+            clean_post_cache( $post_id );
+            // A draft that lost its picture and did not go out is validated as any other draft.
+            Lunara_Journal_Image_Revalidate::release( $post_id, 'publish' !== get_post_status( $post_id ) && absint( get_post_thumbnail_id( $post_id ) ) !== $picture_before );
+        }
+
+        if ( is_wp_error( $result ) ) {
+            return array( 'decision' => 'skipped', 'reasons' => array( 'draft_busy' ), 'note' => '' );
+        }
+        return $result;
+    }
+
+    /** @return array{decision:string,reasons:string[],note:string}|WP_Error */
+    private static function publish_locked( $post_id, DateTimeImmutable $now, array $policy ) {
+        return Lunara_Journal_Desk_API::with_post_lock( $post_id, static function () use ( $post_id, $now, $policy ) {
             clean_post_cache( $post_id );
             $post = get_post( $post_id );
             if ( ! $post ) {
@@ -694,11 +714,6 @@ final class Lunara_Journal_Autopublish {
             $reason = is_array( $guard ) && ! empty( $guard['reason'] ) ? self::text( $guard['reason'], 300 ) : '';
             return self::attempt_failed( $post_id, 'reverted', array_merge( array( '' !== $reason ? 'publish_guard_reverted' : 'publish_not_confirmed' ), $picture['codes'] ), $reason );
         } );
-
-        if ( is_wp_error( $result ) ) {
-            return array( 'decision' => 'skipped', 'reasons' => array( 'draft_busy' ), 'note' => '' );
-        }
-        return $result;
     }
 
     /** Remember an attempt that did not publish, so the next tick does not repeat it. */

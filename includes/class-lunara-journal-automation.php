@@ -538,6 +538,11 @@ final class Lunara_Journal_Automation {
             if ( ! $post_id || 'journal' !== get_post_type( $post_id ) ) {
                 continue;
             }
+            // The validator says whether a draft is ready. An entry that is
+            // public at the end of the request needs no attention as a draft.
+            if ( 'publish' === get_post_status( $post_id ) ) {
+                continue;
+            }
             if ( ! class_exists( 'Lunara_Journal_Validator' ) || ! class_exists( 'Lunara_Journal_Provenance' ) ) {
                 continue;
             }
