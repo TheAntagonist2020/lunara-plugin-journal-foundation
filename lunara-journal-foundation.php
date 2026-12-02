@@ -2550,6 +2550,8 @@ register_deactivation_hook( __FILE__, array( 'Lunara_Journal_Foundation', 'deact
 // active configuration.
 if ( LUNARA_JOURNAL_BUNDLED_DISPATCH ) {
     require_once LUNARA_DISPATCH_DIR . 'class-control-plane-client.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-publish-gate.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-health.php';
     require_once LUNARA_DISPATCH_DIR . 'class-journal-ingest-bridge.php';
     require_once LUNARA_DISPATCH_DIR . 'class-prompts.php';
     require_once LUNARA_DISPATCH_DIR . 'class-sources.php';
@@ -2567,4 +2569,5 @@ if ( LUNARA_JOURNAL_BUNDLED_DISPATCH ) {
 
     add_action( 'plugins_loaded', array( 'Lunara_Dispatch_Plugin', 'instance' ) );
     Lunara_Dispatch_Pitches::bootstrap();
+    Lunara_Dispatch_Health::bootstrap();
 }

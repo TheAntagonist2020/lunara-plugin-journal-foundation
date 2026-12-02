@@ -146,6 +146,8 @@ function plugin_dir_path( $file ) { return dirname( $file ) . DIRECTORY_SEPARATO
 function plugin_dir_url( $file ) { return 'https://example.com/wp-content/plugins/' . basename( dirname( $file ) ) . '/'; }
 function is_admin() { return false; }
 function remove_accents( $value ) { return (string) $value; }
+function esc_url( $value ) { return esc_url_raw( $value ); }
+function esc_html( $value ) { return htmlspecialchars( (string) $value, ENT_QUOTES, 'UTF-8' ); }
 function get_post_type( $post ) { $post = get_post( $post ); return $post ? $post->post_type : false; }
 
 function maybe_serialize( $value ) { return is_array( $value ) || is_object( $value ) ? serialize( $value ) : $value; }
