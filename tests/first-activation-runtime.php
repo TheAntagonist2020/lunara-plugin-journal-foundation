@@ -238,6 +238,9 @@ function wp_insert_term( $name ) {
 	return array( 'term_id' => crc32( (string) $name ) % 100000 );
 }
 function flush_rewrite_rules() {}
+function get_posts() {
+	return array();
+}
 function __( $text ) {
 	return $text;
 }

@@ -34,6 +34,22 @@ function contract_not_contains( $haystack, $needle, $message ) {
     contract_assert( false === strpos( $haystack, $needle ), $message );
 }
 
+/**
+ * Read one plugin header the way WordPress does.
+ *
+ * WordPress reads the first 8 KiB of the main file and matches each header
+ * with this pattern (get_file_data() and _cleanup_header_comment()). The
+ * Plugins screen and the activation dependency check both use that result.
+ */
+function contract_plugin_header( $file, $header ) {
+    $data = (string) file_get_contents( $file, false, null, 0, 8 * 1024 );
+    $data = str_replace( "\r", "\n", $data );
+    if ( preg_match( '/^(?:[ \t]*<\?php)?[ \t\/*#@]*' . preg_quote( $header, '/' ) . ':(.*)$/mi', $data, $match ) && $match[1] ) {
+        return trim( preg_replace( '/\s*(?:\*\/|\?>).*/', '', $match[1] ) );
+    }
+    return '';
+}
+
 function contract_deployignore_matches( $rules, $path ) {
     $path = ltrim( str_replace( '\\', '/', (string) $path ), '/' );
     $ignored = false;
@@ -195,7 +211,7 @@ foreach ( array( 'Fast Desk' => $fast_desk, 'Automation' => $automation ) as $su
 }
 contract_contains( $fast_desk, "'generation'        => array(", 'Fast Desk draft summaries must expose bounded generation state.' );
 contract_contains( $fast_desk, "'source_packet' => \$source_packet", 'Fast Desk draft summaries must identify source-packet fallbacks.' );
-contract_contains( $ingest, 'normalize_source_published_at', 'Draft ingest must normalize transport publication dates before ACF readback.' );
+contract_contains( $ingest, 'normalize_source_published_at', 'Draft ingest must normalize transport publication dates before field readback.' );
 contract_contains( $ingest, 'normalize_content_paragraphs', 'Draft ingest must add editable paragraph structure to long unstructured content.' );
 contract_contains( $image_sideload, 'PREFERRED_REMOTE_WIDTH = 1920', 'Journal image ingest must request the preferred wide editorial source width.' );
 contract_contains( $image_sideload, 'attachment_meets_preferred_quality', 'Low-resolution existing source attachments must not block a quality upgrade.' );
@@ -290,7 +306,6 @@ contract_contains( $ingest, "'post_status'  => 'draft'", 'Foundation ingest must
 contract_contains( $ingest, "'post_status'     => 'draft'", 'Foundation ingest result must report draft status.' );
 contract_contains( $ingest, 'return self::result( $existing->ID, false', 'Foundation ingest must report idempotent reuse.' );
 contract_not_contains( $ingest, "'post_status' => 'publish'", 'Dedicated ingest module must never publish.' );
-contract_contains( $ingest, "isset( \$payload['acf']['journal_image_source_url'] )", 'External ingest must recognize a source-story image URL.' );
 contract_contains( $ingest, 'Lunara_Journal_Image_Sideload::TRIGGER_URL', 'External ingest must queue the guarded featured-image sideload primitive.' );
 $image_alt_position = strpos( $ingest, 'Lunara_Journal_Image_Sideload::TRIGGER_ALT' );
 $image_credit_position = strpos( $ingest, 'Lunara_Journal_Image_Sideload::TRIGGER_CREDIT' );
@@ -311,9 +326,7 @@ contract_not_contains( $ingest, 'delete_option( $option_name )', 'Stale takeover
 contract_contains( $ingest, '} finally {', 'Every acquired ingest lock must release through finally.' );
 contract_contains( $ingest, 'hash_equals', 'Lock release must verify owner identity.' );
 contract_contains( $ingest, 'self::is_boolean_field( $field_name )', 'Ingest boolean normalization must be scoped by field name.' );
-contract_contains( $ingest, "array( 'journal_ready_for_review', 'journal_bridge_locked' )", 'Ingest must identify the exact ACF true_false fields.' );
-contract_contains( $main, 'self::is_boolean_acf_field( $field_name )', 'Conversion boolean normalization must be scoped by field name.' );
-contract_contains( $main, "array( 'journal_ready_for_review', 'journal_bridge_locked' )", 'Conversion must identify the exact ACF true_false fields.' );
+contract_contains( $ingest, "array( 'journal_ready_for_review', 'journal_bridge_locked' )", 'Ingest must identify the exact yes/no fields.' );
 
 // Secrets prefer deployment configuration and are recursively removed from exposed config.
 contract_contains( $notion_client, "defined( 'LUNARA_NOTION_TOKEN' )", 'Notion token must support wp-config constant precedence.' );
@@ -328,9 +341,15 @@ contract_contains( $repository, "do_action( 'lunara_journal_control_plane_activa
 contract_not_contains( $main . $repository, 'lunara_journal_configuration_activated', 'The obsolete activation hook name must not remain in runtime code.' );
 
 // Dependencies and environment separation are visible before an operator can proceed.
+// The plugin must activate with no other plugin present. WordPress refuses to
+// activate a plugin whose "Requires Plugins" header names an inactive plugin,
+// so read the header as WordPress reads it and require it to be empty.
+$main_file = $root . DIRECTORY_SEPARATOR . 'lunara-journal-foundation.php';
+contract_assert( '' !== contract_plugin_header( $main_file, 'Plugin Name' ), 'The WordPress header reader must find the plugin name.' );
+contract_assert( '' !== contract_plugin_header( $main_file, 'Requires PHP' ), 'The WordPress header reader must find the minimum PHP version.' );
+contract_assert( '' === contract_plugin_header( $main_file, 'Requires Plugins' ), 'The plugin must declare no plugin dependency: a "Requires Plugins" header blocks activation while that plugin is inactive.' );
 // Dispatch is part of the plugin; the version and protocol checks remain for a
 // retired standalone copy that is still active (standalone-dispatch-guard-runtime.php).
-contract_contains( $main, 'Requires Plugins: advanced-custom-fields-pro', 'ACF Pro dependency header is required.' );
 contract_contains( $main, "version_compare( LUNARA_DISPATCH_VERSION, '3.2.0', '<' )", 'A standalone Dispatch minimum version check is required.' );
 contract_contains( $main, 'supports_protocol( Lunara_Journal_Protocol::VERSION )', 'A standalone Dispatch protocol compatibility check is required.' );
 foreach ( array( 'includes/dispatch', 'assets/dispatch' ) as $dispatch_path ) {

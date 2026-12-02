@@ -2,6 +2,8 @@
 /** Session-only, source-grounded rewrite previews. This class never persists content or configuration. */
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
+require_once __DIR__ . '/class-lunara-journal-fields.php';
+
 final class Lunara_Journal_Desk_Rewriter {
     const MAX_OUTPUT_TOKENS = 2200;
     // Claude thinks before it answers and max_tokens covers both, so a
@@ -125,19 +127,8 @@ final class Lunara_Journal_Desk_Rewriter {
     }
 
     private static function source_ledger( $id ) {
-        $rows = function_exists( 'get_field' ) ? get_field( 'journal_source_items', $id ) : null;
-        if ( ! is_array( $rows ) ) {
-            $rows = array();
-            $count = (int) get_post_meta( $id, 'journal_source_items', true );
-            if ( $count > 12 ) { return self::error( 'sources', 'This draft has too many source records for a single rewrite preview.', 422 ); }
-            for ( $i = 0; $i < $count; $i++ ) {
-                $row = array();
-                foreach ( array( 'source_url', 'source_headline', 'source_publication', 'source_author', 'source_published_at', 'source_excerpt' ) as $field ) {
-                    $row[ $field ] = get_post_meta( $id, 'journal_source_items_' . $i . '_' . $field, true );
-                }
-                $rows[] = $row;
-            }
-        }
+        // The field layer returns rows for both stored shapes.
+        $rows = Lunara_Journal_Fields::get( $id, 'journal_source_items' );
         if ( count( $rows ) > 12 ) { return self::error( 'sources', 'This draft has too many source records for a single rewrite preview.', 422 ); }
         $ledger = array();
         foreach ( $rows as $row ) {

@@ -20,6 +20,8 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+require_once __DIR__ . '/class-lunara-journal-fields.php';
+
 final class Lunara_Journal_Image_Sideload {
     /** Preferred source width for wide Journal editorial images. */
     const PREFERRED_REMOTE_WIDTH = 1920;
@@ -147,7 +149,7 @@ final class Lunara_Journal_Image_Sideload {
             return new WP_Error( 'lunara_image_thumbnail_readback_failed', 'WordPress did not persist the featured image assignment.', array( 'status' => 409, 'attachment_id' => (int) $attachment_id ) );
         }
 
-        // Mirror the image provenance onto the editorial ACF fields.
+        // Mirror the image provenance onto the editorial fields.
         self::set_field( $post_id, 'journal_image_source_url', $source_url );
         self::set_field( $post_id, 'journal_image_alt', $alt );
         if ( '' !== trim( (string) $credit ) ) {
@@ -299,11 +301,7 @@ final class Lunara_Journal_Image_Sideload {
     }
 
     private static function set_field( $post_id, $field, $value ) {
-        if ( function_exists( 'update_field' ) ) {
-            update_field( $field, $value, $post_id );
-            return;
-        }
-        update_post_meta( $post_id, $field, $value );
+        Lunara_Journal_Fields::set( $post_id, $field, $value );
     }
 }
 
