@@ -155,6 +155,13 @@ final class Lunara_Journal_Fast_Desk {
         $config = Lunara_Journal_Control_Plane::get_active_config();
         $validation = Lunara_Journal_Validator::validate_post( $post->ID, $config );
 
+        // A person or the bridge has the draft open to work on it. The
+        // automatic lane leaves it alone for a while, as it does for a draft
+        // that is open in the WordPress editor.
+        if ( 'draft' === $post->post_status && class_exists( 'Lunara_Journal_Autopublish' ) ) {
+            Lunara_Journal_Autopublish::note_open( $post->ID );
+        }
+
         $payload = array(
             'workspace'          => self::workspace_payload( $post ),
             'editorial_config'   => self::compact_editorial_config( $config ),

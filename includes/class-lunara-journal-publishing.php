@@ -2,10 +2,12 @@
 /**
  * Delivery worker for the private Journal Desk.
  *
- * One hourly tick serves three lanes: timed delivery, the automatic lane,
- * and an approved reserve. A tick delivers at most one entry. A timed item
- * that is due goes first. The daily cap and the spacing count every
- * published Journal entry, whatever path published it.
+ * One hourly tick serves three lanes: timed delivery, an approved reserve,
+ * and the automatic lane. A tick delivers at most one entry. What a person
+ * approved goes first: a timed item that is due, then from 10:00 a reserve
+ * item. The daily cap and the spacing count every published Journal entry,
+ * whatever path published it, and every entry the automatic lane put out,
+ * also after a person pulled it back.
  */
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
@@ -225,9 +227,11 @@ final class Lunara_Journal_Publishing {
      *
      * A timed item that a person approved goes first once its time has
      * passed. Its approval can end before the next tick, so it must not wait
-     * behind the automatic lane. Then the automatic lane. Then a reserve item
-     * for a day that has nothing, or a cadence draft with the hold lifted,
-     * which shares the daily cap and the spacing.
+     * behind the automatic lane. Then, from 10:00, a reserve item for a day on
+     * which no person has published, or a cadence draft with the hold
+     * lifted. A person approved those too, and a reserve approval can end
+     * within the day. Both share the daily cap and the spacing with the
+     * automatic lane, which goes last.
      */
     public static function tick() {
         return Lunara_Journal_Desk_API::with_delivery_lock( static function () {
@@ -238,11 +242,10 @@ final class Lunara_Journal_Publishing {
                 return ( (int) ( $left['publish_at'] ?? PHP_INT_MAX ) ?: PHP_INT_MAX ) <=> ( (int) ( $right['publish_at'] ?? PHP_INT_MAX ) ?: PHP_INT_MAX );
             } );
             if ( self::deliver_first( $posts, $now, true ) ) { return; }
+            if ( self::deliver_first( $posts, $now, false ) ) { return; }
             if ( class_exists( 'Lunara_Journal_Autopublish' ) ) {
-                $automatic = Lunara_Journal_Autopublish::run( $now );
-                if ( is_array( $automatic ) && ! empty( $automatic['published'] ) ) { return; }
+                Lunara_Journal_Autopublish::run( $now );
             }
-            self::deliver_first( $posts, $now, false );
         } );
     }
 
@@ -265,9 +268,11 @@ final class Lunara_Journal_Publishing {
                 if ( $approval['publish_at'] > time() ) { continue; }
             } elseif ( (int) $now->format( 'G' ) < 10 ) {
                 continue;
-            } elseif ( $cadence_release ) {
-                if ( self::published_today_count( $now ) >= self::daily_cap() || ! self::spacing_met( $now ) ) { continue; }
-            } elseif ( self::has_published_today( $now ) ) {
+            } elseif ( self::published_today_count( $now ) >= self::daily_cap() || ! self::spacing_met( $now ) ) {
+                continue;
+            } elseif ( ! $cadence_release && self::person_published_today( $now ) ) {
+                // The reserve covers a day on which no person published. An
+                // entry of the automatic lane does not use up that day.
                 continue;
             }
             $result = self::deliver( $post->ID );
@@ -277,26 +282,51 @@ final class Lunara_Journal_Publishing {
         return false;
     }
 
-    private static function has_published_today( DateTimeImmutable $now ) {
-        return self::published_today_count( $now ) > 0;
-    }
-
-    /** Journal entries published in the site-local day, by any path. */
-    public static function published_today_count( DateTimeImmutable $now ) {
+    /** IDs of the Journal entries that are public and dated in the site-local day. */
+    private static function public_today_ids( DateTimeImmutable $now ) {
         $posts = get_posts( array( 'post_type' => 'journal', 'post_status' => 'publish', 'posts_per_page' => 20, 'fields' => 'ids', 'date_query' => array( array( 'after' => $now->format( 'Y-m-d' ) . ' 00:00:00', 'before' => $now->format( 'Y-m-d' ) . ' 23:59:59', 'inclusive' => true ) ) ) );
-        return is_array( $posts ) ? count( $posts ) : 0;
+        return is_array( $posts ) ? array_values( array_map( 'intval', $posts ) ) : array();
     }
 
-    /** Unix time of the newest published Journal entry, by any path. 0 when there is none. */
+    /** What the automatic lane put out, also when a person pulled it back since. */
+    private static function lane_output( DateTimeImmutable $now ) {
+        return class_exists( 'Lunara_Journal_Autopublish' ) ? Lunara_Journal_Autopublish::own_output( $now ) : array( 'today' => array(), 'last' => 0 );
+    }
+
+    /** Whether an entry that is public and dated today was published by a person or for one. */
+    private static function person_published_today( DateTimeImmutable $now ) {
+        $lane = class_exists( 'Lunara_Journal_Autopublish' ) ? Lunara_Journal_Autopublish::ACTOR : '';
+        foreach ( self::public_today_ids( $now ) as $id ) {
+            if ( '' === $lane || $lane !== (string) get_post_meta( $id, '_lunara_journal_published_by_actor', true ) ) { return true; }
+        }
+        return false;
+    }
+
+    /**
+     * Journal entries that count toward the site-local day: every entry that
+     * is public and dated today, by any path, and every entry the automatic
+     * lane put out today. A withdrawal does not give the slot back.
+     */
+    public static function published_today_count( DateTimeImmutable $now ) {
+        $lane = self::lane_output( $now );
+        return count( array_unique( array_merge( self::public_today_ids( $now ), array_map( 'intval', $lane['today'] ) ) ) );
+    }
+
+    /**
+     * Unix time the spacing counts from: the newest published Journal entry,
+     * by any path, or the newest entry the automatic lane put out when that
+     * is later. 0 when there is none.
+     */
     public static function last_published_timestamp() {
+        $lane  = self::lane_output( self::now() );
         $posts = get_posts( array( 'post_type' => 'journal', 'post_status' => 'publish', 'posts_per_page' => 1, 'orderby' => 'date', 'order' => 'DESC' ) );
         $post = is_array( $posts ) && ! empty( $posts ) ? $posts[0] : null;
-        if ( ! is_object( $post ) ) { return 0; }
+        if ( ! is_object( $post ) ) { return max( 0, (int) $lane['last'] ); }
         $stamp = self::gmt_timestamp( isset( $post->post_date_gmt ) ? $post->post_date_gmt : '' );
         if ( ! $stamp && ! empty( $post->post_date ) ) {
             try { $stamp = ( new DateTimeImmutable( (string) $post->post_date, wp_timezone() ) )->getTimestamp(); } catch ( Exception $error ) { $stamp = 0; }
         }
-        return max( 0, (int) $stamp );
+        return max( 0, (int) $stamp, (int) $lane['last'] );
     }
 
     /** Read a stored GMT time. Returns 0 for an empty, zero or unreadable value. */

@@ -71,14 +71,15 @@
             "type": "boolean"
           },
           "published_today": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Entries counted against the daily cap: every entry that is public and dated today, and every entry the automatic lane put out today, also after a person pulled it back."
           },
           "daily_cap": {
             "type": "integer"
           },
           "last_published_at": {
             "type": "string",
-            "description": "GMT ISO 8601, or empty."
+            "description": "GMT ISO 8601, or empty. The time the spacing counts from: the newest public entry, or the newest entry the automatic lane put out when that is later."
           },
           "newest_draft_at": {
             "type": "string",

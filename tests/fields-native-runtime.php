@@ -720,6 +720,12 @@ native_assert( array() === wp_get_object_terms( $box_post, 'journal_section' ) &
 $_POST = array();
 
 // 7h. What the box draws.
+// The HTML parser drops one line break right after a textarea start tag.
+// DOMDocument keeps it, so the harness drops it, as a browser does.
+function textarea_value( $control ) {
+    $text = str_replace( array( "\r\n", "\r" ), "\n", $control->textContent );
+    return 0 === strpos( $text, "\n" ) ? substr( $text, 1 ) : $text;
+}
 $render_post = journal_draft( 212, array_merge(
     row_shaped_sources( array( $variety ) ),
     array(
@@ -747,7 +753,7 @@ $tab_labels = array();
 foreach ( $xpath->query( '//button[@role="tab"]' ) as $tab ) { $tab_labels[] = trim( $tab->textContent ); }
 native_assert( array_values( Lunara_Journal_Fields::tabs() ) === $tab_labels && 7 === $xpath->query( '//section[@role="tabpanel"]' )->length, 'The box must draw the seven tabs and one panel for each.' );
 native_assert( 1 === $named( 'journal_kicker' )->length && 'A "quoted" <kicker>' === $named( 'journal_kicker' )->item( 0 )->getAttribute( 'value' ), 'A text field must be drawn with its stored value, escaped.' );
-native_assert( "Greta Gerwig\nRodrigo Prieto" === $named( 'journal_people' )->item( 0 )->textContent, 'A field stored as a list must be drawn joined, never as "Array".' );
+native_assert( "Greta Gerwig\nRodrigo Prieto" === textarea_value( $named( 'journal_people' )->item( 0 ) ), 'A field stored as a list must be drawn joined, never as "Array".' );
 native_assert( 'held' === $xpath->query( '//select[@name="lunara_journal_fields[journal_status]"]/option[@selected]' )->item( 0 )->getAttribute( 'value' ), 'A select must show the stored choice.' );
 native_assert( '5' === $xpath->query( '//select[@name="lunara_journal_fields[journal_primary_section]"]/option[@selected]' )->item( 0 )->getAttribute( 'value' ), 'The primary section select must show the assigned section.' );
 native_assert( 1 === $xpath->query( '//input[@type="checkbox"][@name="lunara_journal_fields[journal_bridge_locked]"][@checked]' )->length, 'A stored yes must draw a ticked box.' );
@@ -757,9 +763,23 @@ foreach ( $schema as $field_name => $field ) {
 }
 native_assert( false !== strpos( $document->textContent, '{"valid":false,"errors":["<b>x</b>"]}' ) && 0 === $xpath->query( '//pre//b' )->length, 'A server-owned report must be shown as escaped text.' );
 native_assert( 1 === $xpath->query( '//div[@data-lunara-jmb-source-rows]/fieldset' )->length && 'https://variety.com/story' === $named( 'journal_source_items][0][source_url' )->item( 0 )->getAttribute( 'value' ), 'Row-shaped sources must be drawn as editable rows.' );
-// A stored value that a url, number or required control rejects would make the
-// browser refuse the whole post form, silently when the field sits in a hidden tab.
+// A stored value that a url, number, required or length-limited control rejects
+// would make the browser refuse the whole post form, silently when the field
+// sits in a hidden tab. Text that Dispatch or the bridge stored can be longer
+// than the recommended length.
 native_assert( 0 === $xpath->query( '//input[@type="url" or @type="number" or @type="email" or @required or @pattern or @min or @max]' )->length && 0 === $xpath->query( '//*[self::select or self::textarea][@required]' )->length, 'No control in the box may let the browser block the post form.' );
+native_assert( 0 === $xpath->query( '//*[self::input or self::textarea][@maxlength or @minlength]' )->length, 'No control in the box may carry a length the browser enforces.' );
+$length_hints = array();
+foreach ( $xpath->query( '//*[@data-lunara-jmb-length]' ) as $hint ) {
+    $for = $xpath->query( '//*[@id="' . $hint->getAttribute( 'data-lunara-jmb-length-for' ) . '"]' );
+    native_assert( 1 === $for->length && in_array( strtolower( $for->item( 0 )->nodeName ), array( 'input', 'textarea' ), true ), 'A length hint must point at its control.' );
+    $length_hints[ preg_replace( '/^lunara_journal_fields\[(.+)\]$/', '$1', $for->item( 0 )->getAttribute( 'name' ) ) ] = (int) $hint->getAttribute( 'data-lunara-jmb-length' );
+}
+$length_fields = array();
+foreach ( $schema as $field_name => $field ) {
+    if ( isset( $field['maxlength'] ) ) { $length_fields[ $field_name ] = (int) $field['maxlength']; }
+}
+native_assert( $length_fields && $length_fields === $length_hints, 'Every field with a recommended length must say so next to its control, as advice.' );
 native_assert( 1 === $xpath->query( '//template[@data-lunara-jmb-source-template]' )->length && 1 === $xpath->query( '//button[@data-lunara-jmb-add-source]' )->length, 'The Sources tab must offer a row template and an add button.' );
 
 // 7i. Registration and assets.
@@ -798,7 +818,7 @@ function rendered_box_form( $post_id ) {
             $value    = $option ? $option->getAttribute( 'value' ) : '';
         } elseif ( 'textarea' === $tag ) {
             // A browser posts every line break of a textarea as CR LF.
-            $value = str_replace( "\n", "\r\n", $control->textContent );
+            $value = str_replace( "\n", "\r\n", textarea_value( $control ) );
         } elseif ( 'checkbox' === $control->getAttribute( 'type' ) ) {
             if ( ! $control->hasAttribute( 'checked' ) ) { continue; }
             $value = $control->getAttribute( 'value' );
@@ -903,6 +923,110 @@ $old_before = $GLOBALS['wp_meta'][ $old_post ];
 editor_save( $old_post, $old_form );
 native_assert( 'needs_chatgpt_review' !== Lunara_Journal_Fields::get( $old_post, 'journal_status' ) && 'publish' === get_post_status( $old_post ), 'An Update of a live entry with no stored status must not mark it as needing review.' );
 native_assert( $old_before === $GLOBALS['wp_meta'][ $old_post ] && array() === $GLOBALS['wp_meta_writes'], 'An Update with no edit must not write the defaults that the selects only showed.' );
+
+// 7k. One page saves more than once: Preview in the Classic Editor stores the
+// form and leaves the page open, and the block editor posts the box on every
+// save and never draws it again. The script marks each control the editor
+// changed, so a value that is back to what the page first showed is saved.
+function touch_controls( array $form, array $names ) {
+    foreach ( $names as $name ) {
+        $form[ Lunara_Journal_Meta_Box::FIELD_KEY ][ Lunara_Journal_Meta_Box::TOUCHED_KEY ][ $name ] = '1';
+    }
+    return $form;
+}
+$twice_post = journal_draft( 230, array_merge( $live_meta, array(
+    'journal_kicker'        => 'Trailer Watch',
+    'journal_priority'      => 'normal',
+    'journal_bridge_locked' => 0,
+    'journal_source_items'  => array( $variety ),
+) ) );
+wp_set_object_terms( $twice_post, array( 3 ), 'journal_section' );
+$page_form    = rendered_box_form( $twice_post );
+$twice_before = $GLOBALS['wp_meta'][ $twice_post ];
+$twice_names  = array( 'journal_kicker', 'journal_priority', 'journal_bridge_locked', 'journal_source_items', 'journal_primary_section' );
+native_assert( 'Trailer Watch' === $page_form[ $fields_key ]['journal_kicker'] && '0' === $page_form[ $fields_key ]['journal_bridge_locked'] && 1 === count( $page_form[ $fields_key ]['journal_source_items'] ) && '3' === $page_form[ $fields_key ]['journal_primary_section'], 'Fixture: the page shows the stored kicker, an unticked lock, one source and the section.' );
+$preview_form = touch_controls( $page_form, $twice_names );
+$preview_form[ $fields_key ]['journal_kicker']          = 'Box Office';
+$preview_form[ $fields_key ]['journal_priority']        = 'high';
+$preview_form[ $fields_key ]['journal_bridge_locked']   = '1';
+$preview_form[ $fields_key ]['journal_primary_section'] = '5';
+$preview_form[ $fields_key ]['journal_source_items']['new1'] = array_merge( $page_form[ $fields_key ]['journal_source_items'][0], array( 'source_url' => 'https://deadline.com/added', 'source_headline' => 'Added for the preview' ) );
+editor_save( $twice_post, $preview_form );
+native_assert( 'Box Office' === get_post_meta( $twice_post, 'journal_kicker', true ) && 'high' === get_post_meta( $twice_post, 'journal_priority', true ) && '1' === (string) get_post_meta( $twice_post, 'journal_bridge_locked', true ) && 2 === count( get_post_meta( $twice_post, 'journal_source_items', true ) ) && array( 5 ) === wp_get_object_terms( $twice_post, 'journal_section' ), 'Fixture: the first save from the page stored what the editor previewed.' );
+// The editor puts every control back and saves again from the same page.
+editor_save( $twice_post, touch_controls( $page_form, $twice_names ) );
+native_assert( 'Trailer Watch' === get_post_meta( $twice_post, 'journal_kicker', true ), 'A text control set back to its first value must be saved on the second save from one page.' );
+native_assert( 'normal' === get_post_meta( $twice_post, 'journal_priority', true ), 'A select set back to its first value must be saved on the second save from one page.' );
+native_assert( ! in_array( get_post_meta( $twice_post, 'journal_bridge_locked', true ), array( 1, '1', true ), true ), 'A box unticked again must be saved on the second save from one page.' );
+native_assert( 1 === count( get_post_meta( $twice_post, 'journal_source_items', true ) ), 'A source row removed again must be gone after the second save from one page.' );
+native_assert( array( 3 ) === wp_get_object_terms( $twice_post, 'journal_section' ) && '3' === (string) get_post_meta( $twice_post, 'journal_primary_section', true ), 'A section select set back to its first value must set the term and the meta back.' );
+// A third save from the same page, with nothing to change, writes nothing.
+editor_save( $twice_post, touch_controls( $page_form, $twice_names ) );
+native_assert( array() === $GLOBALS['wp_meta_writes'], 'A touched control that already matches the stored value must write nothing. Wrote: ' . implode( ', ', $GLOBALS['wp_meta_writes'] ) );
+// A touched select that is back on a section the entry has keeps the entry's other sections.
+wp_set_object_terms( $twice_post, array( 3, 5 ), 'journal_section' );
+editor_save( $twice_post, touch_controls( $page_form, array( 'journal_primary_section' ) ) );
+native_assert( array( 3, 5 ) === wp_get_object_terms( $twice_post, 'journal_section' ) && '3' === (string) get_post_meta( $twice_post, 'journal_primary_section', true ), 'A select back on a section the entry already has must not remove its other sections.' );
+// A control nobody touched still yields to a value the server changed after the page loaded.
+update_post_meta( $twice_post, 'journal_kicker', 'Set by the bridge' );
+editor_save( $twice_post, $page_form );
+native_assert( 'Set by the bridge' === get_post_meta( $twice_post, 'journal_kicker', true ), 'An untouched control must not undo a value the server changed after the page loaded.' );
+
+// 7l. A stored value longer than the recommended length can be edited and saved.
+$long_post = journal_draft( 231, array( 'journal_seo_description' => str_repeat( 'x', 200 ) ) );
+$long_form = touch_controls( rendered_box_form( $long_post ), array( 'journal_seo_description' ) );
+native_assert( str_repeat( 'x', 200 ) === $long_form[ $fields_key ]['journal_seo_description'], 'Fixture: the control shows all 200 stored characters.' );
+$long_form[ $fields_key ]['journal_seo_description'] = str_repeat( 'x', 199 );
+editor_save( $long_post, $long_form );
+native_assert( str_repeat( 'x', 199 ) === get_post_meta( $long_post, 'journal_seo_description', true ), 'An edit that leaves the text longer than the recommended length must still be saved.' );
+
+// 7m. Text that starts with a line break, and a select value that holds an
+// entity, come back from the browser as stored. An Update with no edit must
+// not rewrite them, and must not convert the row-shaped sources.
+$break_post = journal_draft( 232, array_merge(
+    row_shaped_sources( array( array_merge( $variety, array( 'source_excerpt' => "\nFirst <i>line</i>.\nSecond line.", 'source_reliability' => 'R&amp;D' ) ) ) ),
+    array( 'journal_deck' => "\nA <em>Dune</em> deck: up 40%, R&D.", 'journal_editorial_angle' => "\n\nTwo breaks first." )
+) );
+$break_before = $GLOBALS['wp_meta'][ $break_post ];
+$break_form   = rendered_box_form( $break_post );
+native_assert( "\r\nA <em>Dune</em> deck: up 40%, R&D." === $break_form[ $fields_key ]['journal_deck'] && "\r\nFirst <i>line</i>.\r\nSecond line." === $break_form[ $fields_key ]['journal_source_items'][0]['source_excerpt'], 'A textarea must hand back a stored leading line break.' );
+native_assert( 'R&amp;D' === $break_form[ $fields_key ]['journal_source_items'][0]['source_reliability'], 'A select must hand back a stored value exactly, entities included.' );
+editor_save( $break_post, $break_form );
+native_assert( array() === $GLOBALS['wp_meta_writes'] && $break_before === $GLOBALS['wp_meta'][ $break_post ], 'An Update with no edit must not rewrite text that starts with a line break, or the sources next to it. Wrote: ' . implode( ', ', $GLOBALS['wp_meta_writes'] ) );
+
+// 7n. The block editor publishes in one request and posts the box in the next.
+// The editor changed the status select and ticked the ready flag before Publish.
+$stale_post = journal_draft( 233, array_merge( $live_meta, array( 'journal_ready_for_review' => 0, 'journal_kicker' => 'Before', 'journal_source_items' => array( $variety ) ) ) );
+$stale_form = touch_controls( rendered_box_form( $stale_post ), array( 'journal_status', 'journal_ready_for_review', 'journal_kicker' ) );
+$stale_form[ $fields_key ]['journal_status']           = 'editor_approved';
+$stale_form[ $fields_key ]['journal_ready_for_review'] = '1';
+$stale_form[ $fields_key ]['journal_kicker']           = 'After';
+editor_save( $stale_post, array(), 'publish' );
+editor_save( $stale_post, $stale_form );
+native_assert( 'published' === Lunara_Journal_Fields::get( $stale_post, 'journal_status' ) && ! in_array( Lunara_Journal_Fields::get( $stale_post, 'journal_ready_for_review' ), array( 1, '1', true ), true ), 'A box form drawn before the publish must not put a review status or the ready flag on the live entry, also when the editor changed both controls.' );
+native_assert( 'After' === get_post_meta( $stale_post, 'journal_kicker', true ), 'The other controls of that form must still be saved.' );
+// Every later save from that page still shows the draft status.
+editor_save( $stale_post, $stale_form );
+native_assert( 'published' === Lunara_Journal_Fields::get( $stale_post, 'journal_status' ), 'A later save from the page that saw the publish must not undo the published state either.' );
+// The entry goes back to draft. The same form may set the status again.
+get_post( $stale_post )->post_status = 'draft';
+editor_save( $stale_post, $stale_form );
+native_assert( 'editor_approved' === Lunara_Journal_Fields::get( $stale_post, 'journal_status' ), 'Once the entry is a draft again, the status control must be saved as before.' );
+
+// 7o. An older entry has the section meta and no Journal Section term. An
+// Update with no edit must not erase the meta.
+$orphan_post = journal_draft( 234, array( 'journal_primary_section' => '76612390', 'journal_source_items' => array( $variety ) ) );
+$orphan_form = rendered_box_form( $orphan_post );
+native_assert( '' === $orphan_form[ $fields_key ]['journal_primary_section'] && array() === wp_get_object_terms( $orphan_post, 'journal_section' ), 'Fixture: the entry has no section term, so the select shows None.' );
+editor_save( $orphan_post, $orphan_form );
+native_assert( '76612390' === (string) get_post_meta( $orphan_post, 'journal_primary_section', true ) && array() === $GLOBALS['wp_meta_writes'], 'An Update with no edit must keep a section meta that has no term. Wrote: ' . implode( ', ', $GLOBALS['wp_meta_writes'] ) );
+// When the editor removes the only section in the Journal Sections box, the meta still follows.
+$emptied_post = journal_draft( 235, array( 'journal_primary_section' => '3', 'journal_source_items' => array( $variety ) ) );
+wp_set_object_terms( $emptied_post, array( 3 ), 'journal_section' );
+$emptied_form = rendered_box_form( $emptied_post );
+wp_set_object_terms( $emptied_post, array(), 'journal_section' );
+editor_save( $emptied_post, $emptied_form );
+native_assert( '' === (string) get_post_meta( $emptied_post, 'journal_primary_section', true ), 'When the editor removes the last section in the Journal Sections box, the meta must follow.' );
 
 // ---------------------------------------------------------------------------
 // 8. Content model, post meta registration, health and deactivation.

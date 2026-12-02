@@ -1,5 +1,6 @@
 /**
- * Journal editorial box: tabs, and source rows that can be added and removed.
+ * Journal editorial box: tabs, source rows that can be added and removed, a
+ * mark on every control the editor changed, and a live length count.
  * Plain JavaScript. Without it every group of fields stays visible.
  */
 ( function () {
@@ -74,6 +75,60 @@
 		showTab( lastTab, false );
 	}
 
+	// One page can save more than once: Preview in the Classic Editor, and
+	// every save in the block editor. The form only knows what each control
+	// showed when the page loaded. So a control the editor changed is marked,
+	// and the save handler then compares it with the stored value, also when
+	// it is back to its first value.
+	var FIELD_KEY = 'lunara_journal_fields';
+	var SOURCES_FIELD = 'journal_source_items';
+	var touched = {};
+
+	function markTouched( field ) {
+		if ( ! field || touched[ field ] ) {
+			return;
+		}
+		touched[ field ] = true;
+		var marker = document.createElement( 'input' );
+		marker.type = 'hidden';
+		marker.name = FIELD_KEY + '[_touched][' + field + ']';
+		marker.value = '1';
+		root.appendChild( marker );
+	}
+
+	// The field a control belongs to. Names that start with "_" are the form's own markers.
+	function fieldOf( control ) {
+		var name = control && 'string' === typeof control.name ? control.name : '';
+		var match = /^lunara_journal_fields\[([a-z0-9][a-z0-9_]*)\]/.exec( name );
+		return match ? match[ 1 ] : '';
+	}
+
+	function onEdit( event ) {
+		markTouched( fieldOf( event.target ) );
+	}
+	root.addEventListener( 'input', onEdit );
+	root.addEventListener( 'change', onEdit );
+
+	// A length is advice. The browser must never refuse the post form for it.
+	Array.prototype.forEach.call( root.querySelectorAll( '[data-lunara-jmb-length]' ), function ( hint ) {
+		var limit = parseInt( hint.getAttribute( 'data-lunara-jmb-length' ), 10 );
+		var control = document.getElementById( hint.getAttribute( 'data-lunara-jmb-length-for' ) );
+		if ( ! control || ! limit ) {
+			return;
+		}
+		var count = document.createElement( 'span' );
+		count.setAttribute( 'data-lunara-jmb-length-count', '' );
+		hint.appendChild( document.createTextNode( ' ' ) );
+		hint.appendChild( count );
+		function show() {
+			var length = control.value.length;
+			count.textContent = 'Now ' + length + '.';
+			hint.classList.toggle( 'is-over', length > limit );
+		}
+		control.addEventListener( 'input', show );
+		show();
+	} );
+
 	var sources = root.querySelector( '[data-lunara-jmb-sources]' );
 	if ( ! sources ) {
 		return;
@@ -127,6 +182,7 @@
 			replaceToken( element, 'for', key );
 		} );
 		rows.appendChild( row );
+		markTouched( SOURCES_FIELD );
 		refresh();
 		var first = row.querySelector( 'input, textarea, select' );
 		if ( first ) {
@@ -146,6 +202,7 @@
 		var row = button.closest( '[data-lunara-jmb-source]' );
 		if ( row && row.parentNode ) {
 			row.parentNode.removeChild( row );
+			markTouched( SOURCES_FIELD );
 			refresh();
 			if ( addButton ) {
 				addButton.focus();

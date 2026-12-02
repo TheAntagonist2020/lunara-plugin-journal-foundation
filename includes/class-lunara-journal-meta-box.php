@@ -7,9 +7,14 @@
  * Journal Desk and the delivery worker also save Journal entries, with no form.
  *
  * The form also carries a digest of what each control showed. A control that
- * comes back as it was drawn is left alone. So a save cannot undo a value that
- * the server changed after the page loaded, such as the workflow status that
- * a publish sets, and an Update with no edit rewrites nothing.
+ * comes back as it was drawn, and that the editor did not touch, is left
+ * alone. So a save cannot undo a value that the server changed after the page
+ * loaded, and an Update with no edit rewrites nothing.
+ *
+ * One page can save more than once: Preview in the Classic Editor, and every
+ * save in the block editor. The digest is from the page load, so the script
+ * marks each control the editor changed. A marked control is compared with
+ * the stored value, also when it is back to what the page first showed.
  */
 if ( ! defined( 'ABSPATH' ) ) {
     exit;
@@ -27,6 +32,8 @@ final class Lunara_Journal_Meta_Box {
     const SECTION_SHOWN     = '_primary_section_shown';
     const SHOWN_KEY         = '_shown';
     const SOURCES_SHOWN     = '_sources_shown';
+    const TOUCHED_KEY       = '_touched';
+    const STATUS_SHOWN      = '_post_status_shown';
     const ASSET_HANDLE      = 'lunara-journal-meta-box';
 
     public static function bootstrap() {
@@ -100,6 +107,8 @@ final class Lunara_Journal_Meta_Box {
         wp_nonce_field( self::NONCE_ACTION . '_' . $post_id, self::NONCE_NAME );
 
         echo '<div class="lunara-jmb" data-lunara-jmb>';
+        // The post status when the form was drawn. See save().
+        echo '<input type="hidden" name="' . esc_attr( self::FIELD_KEY . '[' . self::STATUS_SHOWN . ']' ) . '" value="' . esc_attr( (string) get_post_status( $post_id ) ) . '" />';
         echo '<div class="lunara-jmb__tabs" role="tablist" aria-label="Journal field groups">';
         foreach ( Lunara_Journal_Fields::tabs() as $tab_id => $tab_label ) {
             printf(
@@ -206,24 +215,28 @@ final class Lunara_Journal_Meta_Box {
         } elseif ( 'textarea' === $class ) {
             $text = self::display_string( $stored, "\n" );
             self::render_shown( $name, $text );
+            // The line break after the start tag is the one the HTML parser
+            // drops. Without it, a stored value that starts with a line break
+            // would come back without it and read as an edit.
             printf(
-                '<textarea class="widefat" id="%1$s" name="%2$s" rows="%3$d"%4$s>%5$s</textarea>',
+                '<textarea class="widefat" id="%1$s" name="%2$s" rows="%3$d">' . "\n" . '%4$s</textarea>',
                 esc_attr( $id ),
                 esc_attr( $input ),
                 isset( $field['rows'] ) ? (int) $field['rows'] : 3,
-                isset( $field['maxlength'] ) && ! $is_list ? ' maxlength="' . (int) $field['maxlength'] . '"' : '',
                 esc_textarea( $text )
             );
             if ( $is_list && 'text' === $field['type'] ) {
                 echo '<p class="description">One per line.</p>';
+            } elseif ( ! $is_list ) {
+                self::render_length_hint( $id, $field );
             }
         } else {
-            // Plain text inputs on purpose. A url or number input makes the
-            // browser refuse the whole post form when a stored value does not
-            // fit, and it cannot say so while the field sits in a hidden tab.
-            // The save handler checks the value instead.
+            // Plain text inputs on purpose. A url or number input, or a
+            // maxlength, makes the browser refuse the whole post form when a
+            // stored value does not fit, and it cannot say so while the field
+            // sits in a hidden tab. The save handler checks the value instead.
             $modes       = array( 'number' => 'numeric', 'url' => 'url' );
-            $attributes  = isset( $field['maxlength'] ) ? ' maxlength="' . (int) $field['maxlength'] . '"' : '';
+            $attributes  = '';
             $attributes .= isset( $modes[ $field['type'] ] ) ? ' inputmode="' . $modes[ $field['type'] ] . '"' : '';
             $attributes .= 'datetime' === $field['type'] ? ' placeholder="YYYY-MM-DD HH:MM:SS"' : '';
             $attributes .= 'number' === $field['type'] && isset( $field['min'], $field['max'] ) ? ' placeholder="' . (int) $field['min'] . ' to ' . (int) $field['max'] . '"' : '';
@@ -236,10 +249,31 @@ final class Lunara_Journal_Meta_Box {
                 self::exact_attr( $text ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in exact_attr().
                 $attributes // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from integers and fixed text above.
             );
+            if ( ! $is_list ) {
+                self::render_length_hint( $id, $field );
+            }
         }
 
         self::render_instructions( $field );
         echo '</div>';
+    }
+
+    /**
+     * Say how long the text should be. This is advice. The browser enforces
+     * nothing, and the script adds a live count.
+     *
+     * @param string $id    ID of the control.
+     * @param array  $field Field definition.
+     */
+    private static function render_length_hint( $id, array $field ) {
+        if ( ! isset( $field['maxlength'] ) || (int) $field['maxlength'] < 1 ) {
+            return;
+        }
+        printf(
+            '<p class="description lunara-jmb__length" data-lunara-jmb-length="%1$d" data-lunara-jmb-length-for="%2$s">Recommended length: up to %1$d characters.</p>',
+            (int) $field['maxlength'],
+            esc_attr( $id )
+        );
     }
 
     /**
@@ -289,7 +323,7 @@ final class Lunara_Journal_Meta_Box {
         foreach ( $choices as $choice => $label ) {
             printf(
                 '<option value="%1$s"%2$s>%3$s</option>',
-                esc_attr( (string) $choice ),
+                self::exact_attr( (string) $choice ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in exact_attr().
                 (string) $choice === (string) $value ? ' selected="selected"' : '',
                 esc_html( (string) $label )
             );
@@ -343,7 +377,8 @@ final class Lunara_Journal_Meta_Box {
                 }
                 self::render_select( $id, $input, $choices, $value, false );
             } elseif ( 'textarea' === $sub_field['type'] ) {
-                echo '<textarea class="widefat" rows="3" id="' . esc_attr( $id ) . '" name="' . esc_attr( $input ) . '">' . esc_textarea( $value ) . '</textarea>';
+                // The parser drops the line break after the start tag. See render_field().
+                echo '<textarea class="widefat" rows="3" id="' . esc_attr( $id ) . '" name="' . esc_attr( $input ) . '">' . "\n" . esc_textarea( $value ) . '</textarea>';
             } else {
                 printf(
                     '<input type="text" class="widefat" id="%1$s" name="%2$s" value="%3$s"%4$s />',
@@ -398,24 +433,39 @@ final class Lunara_Journal_Meta_Box {
             ? wp_unslash( $_POST[ self::FIELD_KEY ] ) // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
             : array();
 
+        // The controls the editor changed on this page. The script marks them.
+        $touched = isset( $submitted[ self::TOUCHED_KEY ] ) && is_array( $submitted[ self::TOUCHED_KEY ] ) ? $submitted[ self::TOUCHED_KEY ] : array();
+
+        // The form was drawn before the entry went public, and the entry is
+        // public now. The publish set the workflow status and cleared the
+        // ready flag. The two controls still show the draft, in this request
+        // and in every later one from the same page, so they are not saved.
+        $drawn_status    = isset( $submitted[ self::STATUS_SHOWN ] ) && is_string( $submitted[ self::STATUS_SHOWN ] ) ? sanitize_key( $submitted[ self::STATUS_SHOWN ] ) : '';
+        $drawn_as_draft  = '' !== $drawn_status && 'publish' !== $drawn_status && 'publish' === get_post_status( $post_id );
+        $set_by_publish  = array( 'journal_status', 'journal_ready_for_review' );
+
         foreach ( Lunara_Journal_Fields::schema() as $name => $field ) {
             if ( ! empty( $field['readonly'] ) || 'taxonomy' === $field['type'] ) {
                 continue;
             }
             if ( 'sources' === $field['type'] ) {
-                self::save_sources( $post_id, $submitted );
+                self::save_sources( $post_id, $submitted, ! empty( $touched[ $name ] ) );
                 continue;
             }
             if ( ! array_key_exists( $name, $submitted ) ) {
                 continue;
             }
-            $shown = isset( $submitted[ self::SHOWN_KEY ] ) && is_array( $submitted[ self::SHOWN_KEY ] ) && isset( $submitted[ self::SHOWN_KEY ][ $name ] ) && is_string( $submitted[ self::SHOWN_KEY ][ $name ] )
+            if ( $drawn_as_draft && in_array( $name, $set_by_publish, true ) ) {
+                continue;
+            }
+            // A touched control has no digest to match. It is compared with the stored value.
+            $shown = empty( $touched[ $name ] ) && isset( $submitted[ self::SHOWN_KEY ] ) && is_array( $submitted[ self::SHOWN_KEY ] ) && isset( $submitted[ self::SHOWN_KEY ][ $name ] ) && is_string( $submitted[ self::SHOWN_KEY ][ $name ] )
                 ? $submitted[ self::SHOWN_KEY ][ $name ]
                 : '';
             self::save_field( $post_id, $name, $field, $submitted[ $name ], $shown );
         }
 
-        self::save_section( $post_id, $submitted );
+        self::save_section( $post_id, $submitted, ! empty( $touched[ Lunara_Journal_Fields::PRIMARY_SECTION ] ) );
     }
 
     /**
@@ -435,9 +485,9 @@ final class Lunara_Journal_Meta_Box {
         $raw    = self::newlines( (string) $raw );
         $stored = Lunara_Journal_Fields::get( $post_id, $name );
 
-        // The control came back as it was drawn, so nobody edited it. Leave
-        // the stored value alone, also when the server changed it after the
-        // page loaded. A default that was only shown is not written either.
+        // The control came back as it was drawn and the editor did not touch
+        // it. Leave the stored value alone, also when the server changed it
+        // after the page loaded. A default that was only shown is not written either.
         if ( '' !== $shown && hash_equals( $shown, self::digest( $raw ) ) ) {
             return;
         }
@@ -530,7 +580,7 @@ final class Lunara_Journal_Meta_Box {
         }
     }
 
-    private static function save_sources( $post_id, array $submitted ) {
+    private static function save_sources( $post_id, array $submitted, $touched = false ) {
         // Without the marker the Sources tab was not part of the form.
         if ( empty( $submitted[ self::SOURCES_MARKER ] ) ) {
             return;
@@ -550,8 +600,9 @@ final class Lunara_Journal_Meta_Box {
             }
             $typed[] = $clean;
         }
-        // The rows came back as they were drawn. Leave the stored rows alone, in whatever shape they are.
-        $shown = isset( $submitted[ self::SOURCES_SHOWN ] ) && is_string( $submitted[ self::SOURCES_SHOWN ] ) ? $submitted[ self::SOURCES_SHOWN ] : '';
+        // The rows came back as they were drawn and the editor did not touch
+        // them. Leave the stored rows alone, in whatever shape they are.
+        $shown = ! $touched && isset( $submitted[ self::SOURCES_SHOWN ] ) && is_string( $submitted[ self::SOURCES_SHOWN ] ) ? $submitted[ self::SOURCES_SHOWN ] : '';
         if ( '' !== $shown && hash_equals( $shown, self::rows_digest( $typed ) ) ) {
             return;
         }
@@ -589,9 +640,14 @@ final class Lunara_Journal_Meta_Box {
      *
      * When the editor changed the select, the select decides and the entry
      * gets that one section. When the select was left alone, the Journal
-     * Sections box decides and the meta follows it.
+     * Sections box decides and the meta follows it. An entry that had no
+     * section when the page loaded, and has none now, keeps its stored meta.
+     *
+     * @param int   $post_id   Post ID.
+     * @param array $submitted Posted, unslashed box fields.
+     * @param bool  $touched   The editor changed the select on this page.
      */
-    private static function save_section( $post_id, array $submitted ) {
+    private static function save_section( $post_id, array $submitted, $touched = false ) {
         $name     = Lunara_Journal_Fields::PRIMARY_SECTION;
         $taxonomy = Lunara_Journal_Fields::TAX_SECTION;
         if ( ! array_key_exists( $name, $submitted ) || ! is_scalar( $submitted[ $name ] ) || ! taxonomy_exists( $taxonomy ) ) {
@@ -610,12 +666,23 @@ final class Lunara_Journal_Meta_Box {
             ? absint( $submitted[ self::SECTION_SHOWN ] )
             : -1;
 
-        if ( $chosen !== $shown ) {
+        $assigned = self::assigned_sections( $post_id );
+        // A touched select that is back on its first value still decides,
+        // unless the entry already has that section.
+        $decides = $chosen !== $shown || ( $touched && ( $chosen ? ! in_array( $chosen, $assigned, true ) : (bool) $assigned ) );
+
+        if ( $decides ) {
             $set = wp_set_object_terms( $post_id, $chosen ? array( $chosen ) : array(), $taxonomy, false );
             if ( is_wp_error( $set ) ) {
                 return;
             }
             $primary = $chosen;
+        } elseif ( $touched ) {
+            $primary = $chosen;
+        } elseif ( ! $assigned && 0 === $shown ) {
+            // No section then and none now. A stored meta with no term is
+            // older data, and an Update with no edit must not erase it.
+            return;
         } else {
             $primary = self::shown_section( $post_id );
         }
@@ -634,16 +701,21 @@ final class Lunara_Journal_Meta_Box {
      * @return int Term ID, or 0 when the entry has no section.
      */
     private static function shown_section( $post_id ) {
-        $assigned = taxonomy_exists( Lunara_Journal_Fields::TAX_SECTION )
-            ? wp_get_object_terms( $post_id, Lunara_Journal_Fields::TAX_SECTION, array( 'fields' => 'ids' ) )
-            : array();
-        $assigned = is_array( $assigned ) ? array_values( array_map( 'intval', $assigned ) ) : array();
+        $assigned = self::assigned_sections( $post_id );
         if ( ! $assigned ) {
             return 0;
         }
         $stored = Lunara_Journal_Fields::get( $post_id, 'journal_primary_section' );
         $stored = is_scalar( $stored ) ? absint( $stored ) : 0;
         return in_array( $stored, $assigned, true ) ? $stored : $assigned[0];
+    }
+
+    /** @return int[] IDs of the Journal Section terms the entry has. */
+    private static function assigned_sections( $post_id ) {
+        $assigned = taxonomy_exists( Lunara_Journal_Fields::TAX_SECTION )
+            ? wp_get_object_terms( $post_id, Lunara_Journal_Fields::TAX_SECTION, array( 'fields' => 'ids' ) )
+            : array();
+        return is_array( $assigned ) ? array_values( array_map( 'intval', $assigned ) ) : array();
     }
 
     /** @return array<int,string> Section term ID => name. */

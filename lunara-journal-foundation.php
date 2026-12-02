@@ -936,7 +936,8 @@ final class Lunara_Journal_Foundation {
             $update['post_excerpt'] = sanitize_textarea_field( (string) $body['excerpt'] );
         }
 
-        if ( count( $update ) > 1 ) {
+        $edited = count( $update ) > 1;
+        if ( $edited ) {
             $result = wp_update_post( wp_slash( $update ), true );
             if ( is_wp_error( $result ) ) {
                 return $result;
@@ -951,8 +952,16 @@ final class Lunara_Journal_Foundation {
             foreach ( $body[ $map_key ] as $field_name => $value ) {
                 if ( in_array( $field_name, self::allowed_fields(), true ) ) {
                     self::set_field_value( $field_name, self::sanitize_field_value( $field_name, $value ), $post->ID );
+                    $edited = true;
                 }
             }
+        }
+
+        // A save of fields alone does not move the post's modified time. The
+        // automatic lane must still see that the draft changed after Dispatch
+        // checked it, also after a later validate or mark-ready call.
+        if ( $edited && class_exists( 'Lunara_Journal_Autopublish' ) ) {
+            Lunara_Journal_Autopublish::note_edit( $post->ID );
         }
 
         $count = absint( self::field_value( 'journal_bridge_update_count', $post->ID ) );

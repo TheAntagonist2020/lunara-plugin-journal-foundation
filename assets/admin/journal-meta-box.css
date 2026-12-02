@@ -161,6 +161,11 @@
 	margin: 0.75rem 0 0;
 }
 
+/* The text is longer than the recommended length. Advice only. */
+.lunara-jmb__length.is-over {
+	color: #b32d2e;
+}
+
 .lunara-jmb__provenance {
 	margin: 0;
 }

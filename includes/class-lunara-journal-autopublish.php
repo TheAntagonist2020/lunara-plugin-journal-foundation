@@ -15,7 +15,9 @@
  *
  * A person always comes first. The lane leaves a draft alone when a person
  * approved or scheduled it, when it was saved after Dispatch checked it, when
- * it is open in the editor, and for good once it has been public.
+ * it is open in the editor or the Journal Desk, and for good once it has
+ * been public. An entry the lane put out still counts toward the day after a
+ * person pulls it back.
  */
 if ( ! defined( 'ABSPATH' ) ) {
     exit;
@@ -40,11 +42,18 @@ final class Lunara_Journal_Autopublish {
     const WINDOW_END      = 22;
     const FRESHNESS_HOURS = 36;
 
-    /** Minutes Dispatch may still save its own draft after the gate check. */
-    const EDIT_GRACE_MINUTES = 5;
+    /**
+     * Minutes a save may follow the gate check and still count as part of
+     * the filing. Dispatch does not save a draft after it files it, so the
+     * default is none. A filter can widen it.
+     */
+    const EDIT_GRACE_MINUTES = 0;
 
     /** An editor lock younger than this means a person has the draft open. */
     const EDIT_LOCK_SECONDS = 900;
+
+    /** The gate is checked in the run that files the draft, so its time is near the generation time. */
+    const GATE_TIME_ALLOWANCE = 3600;
 
     const META_GATE      = '_lunara_dispatch_publish_gate';
     const META_RUN_ID    = '_lunara_dispatch_run_id';
@@ -53,6 +62,9 @@ final class Lunara_Journal_Autopublish {
     const META_GUARD     = '_lunara_publish_guard_reason';
     const META_WITHDRAWN = '_lunara_journal_autopublish_withdrawn';
     const META_PUBLISHED = '_lunara_journal_published_at_gmt';
+    const META_EDITED    = '_lunara_journal_last_edit_gmt';
+    const META_OPENED    = '_lunara_journal_desk_opened';
+    const META_FILING    = '_lunara_dispatch_idempotency_key';
 
     const ACTOR  = 'Lunara Film Journal Autopublisher';
     const CLIENT = 'Journal Foundation delivery worker';
@@ -239,20 +251,28 @@ final class Lunara_Journal_Autopublish {
 
         // The gate verdict is about the text Dispatch filed. A later save
         // means a person or the bridge changed it, so the verdict is void.
+        // WordPress moves the modified time when the post is saved. A save
+        // of fields or the picture through the bridge or the Journal Desk
+        // does not, so those routes leave their own time. See note_edit().
         if ( is_array( $gate ) ) {
-            $checked = Lunara_Journal_Publishing::gmt_timestamp( isset( $gate['checked_at'] ) ? $gate['checked_at'] : '' );
-            $checked = $checked ? $checked : self::draft_timestamp( $post );
-            $saved   = max( Lunara_Journal_Publishing::gmt_timestamp( isset( $post->post_modified_gmt ) ? $post->post_modified_gmt : '' ), self::bridge_update_timestamp( $id ) );
+            $checked = self::gate_timestamp( $gate, $post, $now );
+            $saved   = Lunara_Journal_Publishing::gmt_timestamp( isset( $post->post_modified_gmt ) ? $post->post_modified_gmt : '' );
+            $edited  = Lunara_Journal_Publishing::gmt_timestamp( get_post_meta( $id, self::META_EDITED, true ) );
             $grace   = 60 * ( isset( $policy['edit_grace_minutes'] ) ? (int) $policy['edit_grace_minutes'] : self::EDIT_GRACE_MINUTES );
-            if ( $checked && $saved - $checked > $grace ) {
+            // The filing never writes the edit time, so one in the same second as the gate check counts too.
+            if ( $checked && ( $saved - $checked > $grace || ( $edited && $edited - $checked >= $grace ) ) ) {
                 $reasons[] = 'edited_after_gate';
             }
         }
 
         // WordPress renews the editor lock while the edit screen is open.
-        // The stored value is "time:user".
-        $lock = get_post_meta( $id, '_edit_lock', true );
-        $lock = is_scalar( $lock ) ? (int) $lock : 0;
+        // The Journal Desk and the bridge leave their own mark when they open
+        // a draft. Both values are "time:user".
+        $lock = 0;
+        foreach ( array( '_edit_lock', self::META_OPENED ) as $lock_key ) {
+            $value = get_post_meta( $id, $lock_key, true );
+            $lock  = max( $lock, is_scalar( $value ) ? (int) $value : 0 );
+        }
         if ( $lock && $now->getTimestamp() - $lock < self::EDIT_LOCK_SECONDS ) {
             $reasons[] = 'being_edited';
         }
@@ -273,6 +293,12 @@ final class Lunara_Journal_Autopublish {
 
         if ( $reasons ) {
             return array( 'reasons' => array_values( array_unique( $reasons ) ), 'note' => '' );
+        }
+
+        // Dispatch files one draft per story. A second draft that carries the
+        // same filing key is a copy, and its gate verdict is the original's.
+        if ( self::is_copy_of_filed_draft( $id ) ) {
+            return array( 'reasons' => array( 'copy_of_filed_draft' ), 'note' => '' );
         }
 
         if ( class_exists( 'Lunara_Journal_Control_Tower' ) && Lunara_Journal_Control_Tower::copy_needs_cleanup( $post->post_content ) ) {
@@ -438,25 +464,103 @@ final class Lunara_Journal_Autopublish {
     }
 
     /**
-     * When the bridge last revised the draft, as Unix time. 0 when it never did.
-     * A revision of fields alone does not move the post's modified time.
+     * The moment the gate verdict stands for, as Unix time. 0 when unknown.
+     *
+     * Dispatch checks a draft in the run that files it. A gate time that is
+     * missing, ahead of the clock, or more than an hour after the draft was
+     * generated is not that moment. Then the generation time is used, so a
+     * wrong gate time cannot hide a later save.
      */
-    private static function bridge_update_timestamp( $post_id ) {
-        if ( 'update' !== (string) Lunara_Journal_Fields::get( $post_id, 'journal_last_bridge_action' ) ) {
-            return 0;
+    private static function gate_timestamp( array $gate, $post, DateTimeImmutable $now ) {
+        $checked   = Lunara_Journal_Publishing::gmt_timestamp( isset( $gate['checked_at'] ) ? $gate['checked_at'] : '' );
+        $generated = self::draft_timestamp( $post );
+        if ( ! $checked || $checked > $now->getTimestamp() || ( $generated && $checked - $generated > self::GATE_TIME_ALLOWANCE ) ) {
+            return $generated;
         }
-        $value = Lunara_Journal_Fields::get( $post_id, 'journal_last_bridge_updated_at' );
-        $value = is_scalar( $value ) ? trim( (string) $value ) : '';
-        if ( '' === $value || 0 === strpos( $value, '0000-00-00' ) ) {
-            return 0;
+        return $checked;
+    }
+
+    /**
+     * Record that a person or the bridge saved this draft through a plugin
+     * route. The lane reads the time and treats the gate verdict as void.
+     *
+     * @param int $post_id Journal post ID.
+     */
+    public static function note_edit( $post_id ) {
+        $post_id = (int) $post_id;
+        if ( $post_id > 0 ) {
+            update_post_meta( $post_id, self::META_EDITED, current_time( 'mysql', true ) );
         }
-        // The bridge stores this time in site time.
-        try {
-            $date = new DateTimeImmutable( $value, wp_timezone() );
-        } catch ( Exception $error ) {
-            return 0;
+    }
+
+    /**
+     * Record that a person or the bridge opened this draft to work on it.
+     * The lane leaves the draft alone for the next 15 minutes, as it does
+     * for a draft that is open in the WordPress editor.
+     *
+     * @param int $post_id Journal post ID.
+     */
+    public static function note_open( $post_id ) {
+        $post_id = (int) $post_id;
+        if ( $post_id > 0 ) {
+            update_post_meta( $post_id, self::META_OPENED, Lunara_Journal_Publishing::now()->getTimestamp() . ':' . (int) get_current_user_id() );
         }
-        return max( 0, $date->getTimestamp() );
+    }
+
+    /** Whether an older Journal post carries the filing key of this draft. */
+    private static function is_copy_of_filed_draft( $post_id ) {
+        $key = get_post_meta( $post_id, self::META_FILING, true );
+        $key = is_scalar( $key ) ? trim( (string) $key ) : '';
+        if ( '' === $key ) {
+            return false;
+        }
+        $twins = get_posts( array(
+            'post_type'        => 'journal',
+            'post_status'      => array( 'publish', 'future', 'draft', 'pending', 'private', 'trash' ),
+            'posts_per_page'   => 5,
+            'orderby'          => 'ID',
+            'order'            => 'ASC',
+            'fields'           => 'ids',
+            'meta_key'         => self::META_FILING, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- one bounded lookup for a draft that passed every cheap check.
+            'meta_value'       => $key, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+            'suppress_filters' => true,
+        ) );
+        foreach ( is_array( $twins ) ? $twins : array() as $twin ) {
+            $twin_id = (int) ( is_object( $twin ) ? $twin->ID : $twin );
+            if ( $twin_id > 0 && $twin_id < (int) $post_id ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * What the lane itself put out, read from its log. A person may have
+     * pulled an entry back since. It still counts toward the day and the
+     * spacing, so a withdrawal never makes room for another automatic entry.
+     *
+     * @param DateTimeImmutable|null $now Worker clock.
+     * @return array{today:int[],last:int} Post IDs published in the site-local day, and the newest publication as Unix time.
+     */
+    public static function own_output( $now = null ) {
+        $now   = $now instanceof DateTimeImmutable ? $now : Lunara_Journal_Publishing::now();
+        $today = $now->format( 'Y-m-d' );
+        $out   = array( 'today' => array(), 'last' => 0 );
+        foreach ( self::log_rows() as $row ) {
+            if ( 'published' !== $row['decision'] ) {
+                continue;
+            }
+            $stamp = Lunara_Journal_Publishing::gmt_timestamp( $row['at'] );
+            if ( ! $stamp ) {
+                continue;
+            }
+            $out['last'] = max( $out['last'], $stamp );
+            if ( $now->setTimestamp( $stamp )->format( 'Y-m-d' ) === $today ) {
+                $out['today'][] = (int) $row['post_id'];
+            }
+        }
+        $out['today'] = array_values( array_unique( $out['today'] ) );
+        return $out;
     }
 
     /** The first moment the limits allow a publication, as Unix time. */
@@ -925,7 +1029,8 @@ final class Lunara_Journal_Autopublish {
             'published_before'                => 'it was public before and a person pulled it back, so only a person may publish it again',
             'human_delivery_pending'          => 'a person approved or scheduled it in the Journal Desk, so that delivery decides',
             'edited_after_gate'               => 'it was edited after Dispatch checked it, so a person must publish it',
-            'being_edited'                    => 'it is open in the editor',
+            'being_edited'                    => 'it is open in the editor or the Journal Desk',
+            'copy_of_filed_draft'             => 'it is a copy of a draft Dispatch filed, so the gate verdict is not its own',
             'stale'                           => 'it is older than the freshness limit',
             'generated_time_unknown'          => 'its generation time is unknown',
             'copy_needs_cleanup'              => 'the copy still holds model working notes',

@@ -298,6 +298,10 @@ final class Lunara_Journal_Desk_API {
                     }
                 }
                 Lunara_Journal_Image_Guard::clear_cache( $post->ID );
+                // A new picture or description is an edit too. The automatic lane reads this.
+                if ( class_exists( 'Lunara_Journal_Autopublish' ) ) {
+                    Lunara_Journal_Autopublish::note_edit( $post->ID );
+                }
             }
             $result = Lunara_Journal_Fast_Desk::rest_save_validate( $proxy );
             if ( $image_write && is_wp_error( $result ) ) {
