@@ -10,6 +10,8 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+require_once __DIR__ . '/class-lunara-journal-fields.php';
+
 final class Lunara_Journal_Fast_Desk {
     const CACHE_KEY = 'lunara_journal_fast_desk_snapshot_v1';
     const CACHE_TTL = 60;
@@ -153,6 +155,13 @@ final class Lunara_Journal_Fast_Desk {
         $config = Lunara_Journal_Control_Plane::get_active_config();
         $validation = Lunara_Journal_Validator::validate_post( $post->ID, $config );
 
+        // A person or the bridge opened the draft to work on it. The
+        // automatic lane then leaves it to them. A caller that can only
+        // read leaves no mark, so reading a draft never holds it back.
+        if ( 'draft' === $post->post_status && class_exists( 'Lunara_Journal_Autopublish' ) && Lunara_Journal_Foundation::caller_may_save_draft( $post->ID ) ) {
+            Lunara_Journal_Autopublish::note_open( $post->ID );
+        }
+
         $payload = array(
             'workspace'          => self::workspace_payload( $post ),
             'editorial_config'   => self::compact_editorial_config( $config ),
@@ -229,19 +238,99 @@ final class Lunara_Journal_Fast_Desk {
             return new WP_Error( 'lunara_publish_confirmation_required', 'Publishing requires explicit confirmation. Send confirm_publish_now=true only after Dalton instructs you to publish this exact entry now.', array( 'status' => 400 ) );
         }
 
-        $validation = Lunara_Journal_Validator::validate_post( $post->ID, $config );
+        return self::finish_publish( $post, $config, array(), $started );
+    }
+
+    /**
+     * Publish one draft for the automatic lane. This is not a REST route.
+     *
+     * Two checks of the bridge route do not apply here. The Control Plane
+     * flag chatgpt.may_publish governs the ChatGPT bridge actor, and the
+     * per-request confirmation is that actor's promise. The automatic lane
+     * has its own switch, the mode option. Every other final check runs, and
+     * so does the publish readback.
+     *
+     * The entry may go out with no picture. It never goes out with a picture
+     * that an image guard rejects.
+     *
+     * @param int   $post_id Journal draft ID.
+     * @param array $lane    actor, client, post_author (int), announce (bool).
+     * @return WP_REST_Response|WP_Error
+     */
+    public static function publish_automatic( $post_id, array $lane = array() ) {
+        $started = microtime( true );
+        $post = self::get_editable_journal_post( absint( $post_id ) );
+        if ( is_wp_error( $post ) ) {
+            return $post;
+        }
+        $lane = array(
+            'automatic'   => true,
+            'actor'       => isset( $lane['actor'] ) ? sanitize_text_field( (string) $lane['actor'] ) : 'Lunara Film Journal Autopublisher',
+            'client'      => isset( $lane['client'] ) ? sanitize_text_field( (string) $lane['client'] ) : 'Journal Foundation delivery worker',
+            'post_author' => isset( $lane['post_author'] ) ? absint( $lane['post_author'] ) : 0,
+            'announce'    => isset( $lane['announce'] ) && true === $lane['announce'],
+        );
+        $config = Lunara_Journal_Control_Plane::get_active_config();
+        $publish = static function () use ( $post, $config, $lane, $started ) {
+            return self::finish_publish( $post, $config, $lane, $started );
+        };
+
+        return Lunara_Journal_Foundation::with_internal_actor( $lane['actor'], $lane['client'], $publish );
+    }
+
+    /**
+     * The shared end of every plugin publish path: state refusals, the
+     * validator, the status change, the readback and the published record.
+     *
+     * @param WP_Post $post    Editable Journal draft.
+     * @param array   $config  Active configuration.
+     * @param array   $lane    Empty for a person or the bridge. See publish_automatic().
+     * @param float   $started Start time for the performance figure.
+     * @return WP_REST_Response|WP_Error
+     */
+    private static function finish_publish( $post, array $config, array $lane, $started ) {
+        $automatic = ! empty( $lane['automatic'] );
+
+        $refusal = Lunara_Journal_Publishing::publish_refusal( $post );
+        if ( is_wp_error( $refusal ) ) {
+            return $refusal;
+        }
+        if ( $automatic ) {
+            if ( 'draft' !== $post->post_status ) {
+                return new WP_Error( 'lunara_publish_not_draft', 'The automatic lane publishes plain drafts only.', array( 'status' => 409 ) );
+            }
+            if ( Lunara_Journal_Publishing::is_source_packet( $post ) ) {
+                return new WP_Error( 'lunara_publish_source_packet', 'Dispatch filed this draft as a source packet. The automatic lane never publishes one.', array( 'status' => 409 ) );
+            }
+            $image_reason = self::rejected_image_reason( $post->ID );
+            if ( '' !== $image_reason ) {
+                return new WP_Error( 'lunara_publish_image_rejected', 'The featured image did not pass an image guard, so the entry was not published with it: ' . $image_reason, array( 'status' => 409 ) );
+            }
+        }
+
+        $validation = Lunara_Journal_Validator::validate_post( $post->ID, $config, array( 'image_optional' => $automatic ) );
         if ( empty( $validation['valid'] ) ) {
             return new WP_Error( 'lunara_publish_validation_failed', 'This Journal entry cannot be published because validation failed.', array( 'status' => 409, 'validation' => $validation ) );
         }
 
+        if ( $automatic && empty( $lane['announce'] ) ) {
+            // No subscriber email and no social post for an unattended entry.
+            update_post_meta( $post->ID, '_jetpack_dont_email_post_to_subs', 1 );
+            update_post_meta( $post->ID, 'jetpack_publicize_feature_enabled', 0 );
+        }
+
         $before_status = get_post_status( $post );
-        $result = wp_update_post( array(
+        $update = array(
             'ID'          => $post->ID,
             'post_status' => 'publish',
             'post_date'   => current_time( 'mysql' ),
             'post_date_gmt' => current_time( 'mysql', true ),
             'edit_date'   => true,
-        ), true );
+        );
+        if ( $automatic && ! empty( $lane['post_author'] ) ) {
+            $update['post_author'] = (int) $lane['post_author'];
+        }
+        $result = wp_update_post( $update, true );
         if ( is_wp_error( $result ) ) {
             return $result;
         }
@@ -249,13 +338,17 @@ final class Lunara_Journal_Fast_Desk {
         clean_post_cache( $post->ID );
         $published = get_post( $post->ID );
         if ( ! $published || 'publish' !== get_post_status( $published ) ) {
+            // The theme's publish guard records why it kept the post as a draft.
+            $guard        = get_post_meta( $post->ID, '_lunara_publish_guard_reason', true );
+            $guard_reason = is_array( $guard ) && ! empty( $guard['reason'] ) ? sanitize_text_field( (string) $guard['reason'] ) : '';
             return new WP_Error(
                 'lunara_publish_readback_failed',
-                'WordPress did not persist this Journal entry as published. No published provenance was recorded.',
+                'WordPress did not persist this Journal entry as published. No published provenance was recorded.' . ( '' !== $guard_reason ? ' The publish guard said: ' . $guard_reason : '' ),
                 array(
-                    'status'      => 409,
-                    'post_id'     => $post->ID,
-                    'post_status' => $published ? get_post_status( $published ) : '',
+                    'status'       => 409,
+                    'post_id'      => $post->ID,
+                    'post_status'  => $published ? get_post_status( $published ) : '',
+                    'guard_reason' => $guard_reason,
                 )
             );
         }
@@ -265,16 +358,18 @@ final class Lunara_Journal_Fast_Desk {
         update_post_meta( $post->ID, '_lunara_journal_published_by_actor', isset( $actor['actor'] ) ? $actor['actor'] : 'ChatGPT with Dalton approval' );
         update_post_meta( $post->ID, '_lunara_journal_published_by_client', isset( $actor['client'] ) ? $actor['client'] : 'ChatGPT Action' );
         update_post_meta( $post->ID, '_lunara_journal_published_config_version', isset( $config['config_version'] ) ? $config['config_version'] : '' );
-        update_post_meta( $post->ID, 'journal_status', 'published' );
-        if ( function_exists( 'update_field' ) ) {
-            update_field( 'journal_status', 'published', $post->ID );
-            update_field( 'journal_human_reviewer', isset( $actor['actor'] ) ? $actor['actor'] : 'ChatGPT with Dalton approval', $post->ID );
+        Lunara_Journal_Fields::set( $post->ID, 'journal_status', 'published' );
+        Lunara_Journal_Fields::set( $post->ID, 'journal_ready_for_review', 0 );
+        if ( ! $automatic ) {
+            // Only a person or the bridge is a reviewer. The worker is not.
+            Lunara_Journal_Fields::set( $post->ID, 'journal_human_reviewer', isset( $actor['actor'] ) ? $actor['actor'] : 'ChatGPT with Dalton approval' );
         }
         Lunara_Journal_Foundation::record_bridge_log_entry( $post->ID, 'publish', array(
             'before_status'   => $before_status,
             'after_status'    => 'publish',
             'config_version'  => isset( $config['config_version'] ) ? $config['config_version'] : '',
             'confirmed'       => true,
+            'lane'            => $automatic ? 'automatic' : 'manual',
         ) );
         Lunara_Journal_Foundation::update_bridge_attribution( $post->ID, 'publish' );
 
@@ -295,6 +390,30 @@ final class Lunara_Journal_Fast_Desk {
             'guardrails'              => self::guardrails(),
             'performance_ms'          => self::elapsed_ms( $started ),
         ) );
+    }
+
+    /**
+     * Why a guard rejects the featured image of a post, or '' when it passes
+     * or there is none. Foundation's own guard is asked first, then the
+     * theme's publish guard when the theme provides it.
+     *
+     * @param int $post_id Post ID.
+     * @return string
+     */
+    public static function rejected_image_reason( $post_id ) {
+        $post_id = absint( $post_id );
+        if ( ! $post_id || ! absint( get_post_thumbnail_id( $post_id ) ) ) {
+            return '';
+        }
+        Lunara_Journal_Image_Guard::clear_cache( $post_id );
+        $image = Lunara_Journal_Image_Guard::inspect( $post_id );
+        if ( ! empty( $image['errors'] ) && is_array( $image['errors'] ) ) {
+            return sanitize_text_field( (string) reset( $image['errors'] ) );
+        }
+        if ( function_exists( 'lunara_featured_image_guard_reason' ) ) {
+            return sanitize_text_field( (string) lunara_featured_image_guard_reason( $post_id ) );
+        }
+        return '';
     }
 
     public static function rest_run_dispatch( WP_REST_Request $request ) {
@@ -505,10 +624,10 @@ final class Lunara_Journal_Fast_Desk {
     }
 
     private static function draft_summary( WP_Post $post ) {
-        $validation_status = (string) self::acf_value( 'journal_validation_status', $post->ID );
-        $journal_status = (string) self::acf_value( 'journal_status', $post->ID );
-        $ready = self::truthy( self::acf_value( 'journal_ready_for_review', $post->ID ) );
-        $sources = self::acf_value( 'journal_source_items', $post->ID );
+        $validation_status = (string) self::field_value( 'journal_validation_status', $post->ID );
+        $journal_status = (string) self::field_value( 'journal_status', $post->ID );
+        $ready = self::truthy( self::field_value( 'journal_ready_for_review', $post->ID ) );
+        $sources = self::field_value( 'journal_source_items', $post->ID );
         $image = Lunara_Journal_Image_Guard::inspect( $post->ID );
         $initial_provider = self::limited_text( get_post_meta( $post->ID, '_lunara_journal_initial_provider', true ), 100 );
         $prompt_version = self::limited_text( get_post_meta( $post->ID, '_lunara_journal_prompt_version', true ), 100 );
@@ -524,10 +643,10 @@ final class Lunara_Journal_Fast_Desk {
         foreach ( isset( $image['warnings'] ) && is_array( $image['warnings'] ) ? $image['warnings'] : array() as $image_warning ) {
             $attention[] = (string) $image_warning;
         }
-        if ( '' === trim( (string) $post->post_excerpt ) && '' === trim( (string) self::acf_value( 'journal_deck', $post->ID ) ) ) {
+        if ( '' === trim( (string) $post->post_excerpt ) && '' === trim( (string) self::field_value( 'journal_deck', $post->ID ) ) ) {
             $attention[] = 'missing excerpt or deck';
         }
-        if ( '' === trim( (string) self::acf_value( 'journal_seo_description', $post->ID ) ) ) {
+        if ( '' === trim( (string) self::field_value( 'journal_seo_description', $post->ID ) ) ) {
             $attention[] = 'missing SEO description';
         }
         if ( ! self::has_source_url( $sources ) ) {
@@ -598,9 +717,9 @@ final class Lunara_Journal_Fast_Desk {
             'journal_last_bridge_action',
             'journal_last_bridge_updated_at',
         );
-        $acf = array();
+        $values = array();
         foreach ( $fields as $field ) {
-            $acf[ $field ] = self::acf_value( $field, $post->ID );
+            $values[ $field ] = self::field_value( $field, $post->ID );
         }
 
         return array(
@@ -616,7 +735,8 @@ final class Lunara_Journal_Fast_Desk {
                 'sections' => wp_get_post_terms( $post->ID, 'journal_section', array( 'fields' => 'names' ) ),
                 'topics'   => wp_get_post_terms( $post->ID, 'journal_topic', array( 'fields' => 'names' ) ),
             ),
-            'acf'            => $acf,
+            // The key keeps its older name. Clients read it.
+            'acf'            => $values,
             'provenance'     => array(
                 'config_version' => get_post_meta( $post->ID, '_lunara_journal_config_version', true ),
                 'prompt_version' => get_post_meta( $post->ID, '_lunara_journal_prompt_version', true ),
@@ -680,11 +800,8 @@ final class Lunara_Journal_Fast_Desk {
         );
     }
 
-    private static function acf_value( $field, $post_id ) {
-        if ( function_exists( 'get_field' ) ) {
-            return get_field( $field, $post_id );
-        }
-        return get_post_meta( $post_id, $field, true );
+    private static function field_value( $field, $post_id ) {
+        return Lunara_Journal_Fields::get( $post_id, $field );
     }
 
     private static function has_source_url( $sources ) {

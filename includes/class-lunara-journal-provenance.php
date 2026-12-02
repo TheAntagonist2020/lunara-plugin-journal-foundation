@@ -6,6 +6,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+require_once __DIR__ . '/class-lunara-journal-fields.php';
 require_once __DIR__ . '/class-lunara-journal-image-sideload.php';
 require_once __DIR__ . '/class-lunara-journal-control-tower.php';
 require_once __DIR__ . '/class-lunara-journal-image-revalidate.php';
@@ -67,10 +68,6 @@ final class Lunara_Journal_Provenance {
     }
 
     private static function set_field( $post_id, $field, $value ) {
-        if ( function_exists( 'update_field' ) ) {
-            update_field( $field, $value, $post_id );
-            return;
-        }
-        update_post_meta( $post_id, $field, $value );
+        Lunara_Journal_Fields::set( $post_id, $field, $value );
     }
 }

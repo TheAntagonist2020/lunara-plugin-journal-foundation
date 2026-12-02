@@ -71,6 +71,10 @@ jobs:
           unzip -q "$RUNNER_TEMP/wordpress-7.1.3.zip" -d "$RUNNER_TEMP/lunara-native-wordpress"
           LUNARA_WP_TEST_ROOT="$RUNNER_TEMP/lunara-native-wordpress/wordpress" php tests/ingest-html-runtime.php
 
+      # Runs with no field plugin. Any call to one fails the step.
+      - name: Native Journal fields runtime
+        run: php tests/fields-native-runtime.php
+
       - name: Control Plane source rows runtime
         run: php tests/control-plane-sources-runtime.php
 
@@ -105,6 +109,13 @@ jobs:
           php tests/story-wire-runtime.php
           php tests/publishing-runtime.php
 
+      - name: Journal cadence runtime
+        run: php tests/cadence-runtime.php
+
+      # Boots the plugin and drives the delivery tick with an injected clock.
+      - name: Automatic publication runtime
+        run: php tests/autopublish-runtime.php
+
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
@@ -116,6 +127,7 @@ jobs:
         run: |
           node --check assets/desk/desk.js
           node --check assets/desk/desk-state.js
+          node --check assets/admin/journal-meta-box.js
           node --test tests/*.test.cjs
 
       - name: OpenAPI JSON syntax

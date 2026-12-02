@@ -135,6 +135,30 @@ check(get_post_meta(42,Lunara_Journal_Publishing::META,true)==='','failed schedu
 reset_delivery();Lunara_Journal_Publishing::rest_reserve(request_delivery(array('approved'=>true)));
 Lunara_Journal_Publishing::rest_reserve(request_delivery(array('approved'=>false)));
 check(get_post_meta(42,Lunara_Journal_Publishing::META,true)==='','editor can revoke approval');
+// Approval refuses a draft in a state that must not publish, and says what to do.
+foreach(array('lunara_publish_rejected'=>array('journal_status','rejected'),'lunara_publish_held'=>array('journal_status','held'),'lunara_publish_quarantined'=>array('_lunara_journal_ingest_quarantined',array('reason'=>'Fields did not save.'))) as $code=>$state){
+    reset_delivery();update_post_meta(42,$state[0],$state[1]);
+    foreach(array('rest_reserve'=>array('approved'=>true),'rest_schedule'=>array('publish_at'=>gmdate('c',time()+3600))) as $route=>$body){
+        $refused=Lunara_Journal_Publishing::$route(request_delivery($body));
+        check(is_wp_error($refused)&&$refused->get_error_code()===$code&&$refused->data['status']===409&&strlen($refused->get_error_message())>40,$route.' refuses with '.$code.' and a message that says what to do');
+        check(get_post_meta(42,Lunara_Journal_Publishing::META,true)===''&&!isset($GLOBALS['events'][Lunara_Journal_Publishing::HOOK]),$route.' leaves no approval behind for '.$code);
+    }
+}
+reset_delivery();$GLOBALS['posts'][42]->post_content='<p>Lead.</p><p><strong>Editorial brief:</strong> this is a source packet, not publishable copy.</p>';
+$refused=Lunara_Journal_Publishing::rest_reserve(request_delivery(array('approved'=>true)));
+check(is_wp_error($refused)&&$refused->get_error_code()==='lunara_publish_source_packet','an unwritten source packet cannot enter the reserve');
+$GLOBALS['posts'][42]->post_content='<p>Lead.</p><!-- lunara-source-packet --><p>Body.</p>';
+check(is_wp_error(Lunara_Journal_Publishing::rest_reserve(request_delivery(array('approved'=>true)))),'the packet marker alone is enough to refuse');
+$GLOBALS['posts'][42]->post_content='<p>A rewritten entry.</p><p>Second paragraph.</p>';update_post_meta(42,'journal_status','ready_for_editor');
+check(!is_wp_error(Lunara_Journal_Publishing::rest_reserve(request_delivery(array('approved'=>true)))),'a rewritten draft in a normal state can be approved');
+// One tick delivers one entry. Two timed articles are due at the same moment.
+reset_delivery();
+$GLOBALS['posts'][43]=(object)array('ID'=>43,'post_type'=>'journal','post_status'=>'draft','post_title'=>'Second timed story');
+foreach(array(42,43) as $due_id){update_post_meta($due_id,Lunara_Journal_Publishing::META,array('revision'=>Lunara_Journal_Desk_API::revision_for_post($due_id),'approved_by'=>7,'approved_at'=>time()-120,'expires'=>time()+DAY_IN_SECONDS,'publish_at'=>time()-60,'evergreen'=>false));}
+Lunara_Journal_Publishing::tick();
+check($GLOBALS['publish_attempts']===1&&(get_post_status(42)==='publish')!==(get_post_status(43)==='publish'),'one tick delivers one due article, not both');
+Lunara_Journal_Publishing::tick();
+check($GLOBALS['publish_attempts']===2&&get_post_status(42)==='publish'&&get_post_status(43)==='publish','the second due article goes out on the next tick');
 reset_delivery();$GLOBALS['locked']=true;Lunara_Journal_Publishing::tick();
 check($GLOBALS['publish_attempts']===0,'another worker holds delivery lock');
 $now=new DateTimeImmutable('2026-10-23T09:00:00-05:00');

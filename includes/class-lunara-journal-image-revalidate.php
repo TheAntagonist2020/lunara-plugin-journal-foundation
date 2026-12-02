@@ -23,6 +23,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class Lunara_Journal_Image_Revalidate {
     /** Per-request guard so a post is re-validated at most once per request. */
     private static $done = array();
+    /** @var array<int,bool> Posts whose picture change the caller answers for. */
+    private static $held = array();
     private static $booted = false;
 
     public static function bootstrap() {
@@ -59,11 +61,42 @@ final class Lunara_Journal_Image_Revalidate {
         }
     }
 
+    /**
+     * Take over the verdict for a picture change on one post.
+     *
+     * The automatic lane unlinks a rejected picture and publishes the entry
+     * a moment later. A draft validation in between would stamp the entry
+     * as failed for a missing picture, and that verdict would stay on a
+     * public entry. The caller must end the hold with release().
+     *
+     * @param int $post_id Journal post ID.
+     */
+    public static function hold( $post_id ) {
+        self::$held[ (int) $post_id ] = true;
+    }
+
+    /**
+     * End a hold.
+     *
+     * @param int  $post_id    Journal post ID.
+     * @param bool $revalidate True when the picture changed and the post is still a draft.
+     */
+    public static function release( $post_id, $revalidate = false ) {
+        unset( self::$held[ (int) $post_id ] );
+        if ( $revalidate ) {
+            self::revalidate( (int) $post_id );
+        }
+    }
+
     private static function revalidate( $post_id ) {
-        if ( $post_id <= 0 || isset( self::$done[ $post_id ] ) ) {
+        if ( $post_id <= 0 || isset( self::$done[ $post_id ] ) || isset( self::$held[ $post_id ] ) ) {
             return;
         }
         if ( 'journal' !== get_post_type( $post_id ) ) {
+            return;
+        }
+        // The validator says whether a draft is ready. A public entry is not judged by it.
+        if ( 'publish' === get_post_status( $post_id ) ) {
             return;
         }
         if ( ! class_exists( 'Lunara_Journal_Validator' ) || ! class_exists( 'Lunara_Journal_Provenance' ) ) {

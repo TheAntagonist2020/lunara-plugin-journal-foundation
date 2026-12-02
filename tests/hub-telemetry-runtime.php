@@ -62,7 +62,6 @@ function get_post_meta( $post_id, $key, $single = false ) {
     unset( $single );
     return isset( $GLOBALS['hub_meta'][ $post_id ][ $key ] ) ? $GLOBALS['hub_meta'][ $post_id ][ $key ] : '';
 }
-function get_field( $field, $post_id ) { return get_post_meta( $post_id, $field, true ); }
 function wp_get_post_terms() { return array( 'Signal' ); }
 function get_the_title() { return 'Fallback Draft'; }
 function get_post_modified_time() { return '2026-08-14T19:01:00+00:00'; }
