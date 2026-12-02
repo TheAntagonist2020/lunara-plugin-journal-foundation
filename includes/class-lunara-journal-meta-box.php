@@ -35,11 +35,45 @@ final class Lunara_Journal_Meta_Box {
     const TOUCHED_KEY       = '_touched';
     const STATUS_SHOWN      = '_post_status_shown';
     const ASSET_HANDLE      = 'lunara-journal-meta-box';
+    const NOTICE_PREFIX     = 'lunara_jmb_notice_';
+    const NOTICE_SECONDS    = 600;
+
+    /** @var string[] Labels of the fields whose posted value was refused in this save. */
+    private static $refused = array();
 
     public static function bootstrap() {
         add_action( 'add_meta_boxes_' . Lunara_Journal_Fields::POST_TYPE, array( __CLASS__, 'register' ) );
         add_action( 'save_post_' . Lunara_Journal_Fields::POST_TYPE, array( __CLASS__, 'save' ), 10, 2 );
         add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue_assets' ) );
+        // After WordPress has renewed its own nonces at priority 10.
+        add_filter( 'wp_refresh_nonces', array( __CLASS__, 'refresh_nonce' ), 11, 2 );
+        add_action( 'admin_notices', array( __CLASS__, 'render_notice' ) );
+    }
+
+    /**
+     * Renew the box nonce with the nonces of the edit screen.
+     *
+     * An edit screen can stay open longer than a nonce lives, and the editor
+     * can sign in again from it. WordPress then sends new nonces over the
+     * heartbeat, and its script writes each one into the field whose id is
+     * the key. Without this, the post form would save and the box would not.
+     *
+     * @param array $response Heartbeat response.
+     * @param array $data     Heartbeat data from the browser.
+     * @return array
+     */
+    public static function refresh_nonce( $response, $data = array() ) {
+        // WordPress adds "replace" only for a user who may edit the post.
+        if ( ! is_array( $response ) || ! isset( $response['wp-refresh-post-nonces']['replace'] ) || ! is_array( $response['wp-refresh-post-nonces']['replace'] ) ) {
+            return $response;
+        }
+        $post_id = is_array( $data ) && isset( $data['wp-refresh-post-nonces']['post_id'] ) && is_scalar( $data['wp-refresh-post-nonces']['post_id'] )
+            ? absint( $data['wp-refresh-post-nonces']['post_id'] )
+            : 0;
+        if ( $post_id && Lunara_Journal_Fields::POST_TYPE === get_post_type( $post_id ) && current_user_can( 'edit_post', $post_id ) ) {
+            $response['wp-refresh-post-nonces']['replace'][ self::NONCE_NAME ] = wp_create_nonce( self::NONCE_ACTION . '_' . $post_id );
+        }
+        return $response;
     }
 
     public static function register() {
@@ -420,21 +454,28 @@ final class Lunara_Journal_Meta_Box {
         if ( Lunara_Journal_Fields::POST_TYPE !== get_post_type( $post_id ) ) {
             return;
         }
-        $nonce = sanitize_text_field( wp_unslash( $_POST[ self::NONCE_NAME ] ) );
-        if ( ! wp_verify_nonce( $nonce, self::NONCE_ACTION . '_' . $post_id ) ) {
-            return;
-        }
         if ( ! current_user_can( 'edit_post', $post_id ) ) {
             return;
         }
 
         // Each value is sanitized by type below, then by the shared field sanitizer.
-        $submitted = isset( $_POST[ self::FIELD_KEY ] ) && is_array( $_POST[ self::FIELD_KEY ] )
-            ? wp_unslash( $_POST[ self::FIELD_KEY ] ) // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+        $submitted = isset( $_POST[ self::FIELD_KEY ] ) && is_array( $_POST[ self::FIELD_KEY ] ) // phpcs:ignore WordPress.Security.NonceVerification.Missing -- the nonce is checked just below.
+            ? wp_unslash( $_POST[ self::FIELD_KEY ] ) // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.NonceVerification.Missing
             : array();
 
         // The controls the editor changed on this page. The script marks them.
         $touched = isset( $submitted[ self::TOUCHED_KEY ] ) && is_array( $submitted[ self::TOUCHED_KEY ] ) ? $submitted[ self::TOUCHED_KEY ] : array();
+
+        $nonce = sanitize_text_field( wp_unslash( $_POST[ self::NONCE_NAME ] ) );
+        if ( ! wp_verify_nonce( $nonce, self::NONCE_ACTION . '_' . $post_id ) ) {
+            // Nothing of the box is saved. The post form itself may have
+            // saved, so the editor would not see that. Say it after the reload.
+            if ( $submitted ) {
+                self::leave_notice( $post_id, true, self::labels( array_keys( $touched ) ) );
+            }
+            return;
+        }
+        self::$refused = array();
 
         // The form was drawn before the entry went public, and the entry is
         // public now. The publish set the workflow status and cleared the
@@ -466,6 +507,67 @@ final class Lunara_Journal_Meta_Box {
         }
 
         self::save_section( $post_id, $submitted, ! empty( $touched[ Lunara_Journal_Fields::PRIMARY_SECTION ] ) );
+
+        if ( self::$refused ) {
+            self::leave_notice( $post_id, false, self::$refused );
+            self::$refused = array();
+        }
+    }
+
+    /**
+     * Keep one message for the editor until the edit screen is drawn again.
+     *
+     * @param int      $post_id Post ID.
+     * @param bool     $expired True when the box nonce failed and no field was saved.
+     * @param string[] $labels  Labels of the fields the message is about.
+     */
+    private static function leave_notice( $post_id, $expired, array $labels ) {
+        set_transient( self::notice_key( $post_id ), array( 'expired' => (bool) $expired, 'labels' => array_values( array_unique( $labels ) ) ), self::NOTICE_SECONDS );
+    }
+
+    private static function notice_key( $post_id ) {
+        return self::NOTICE_PREFIX . (int) get_current_user_id() . '_' . (int) $post_id;
+    }
+
+    /** @return string[] Labels of the named fields that the box can edit. */
+    private static function labels( array $names ) {
+        $schema = Lunara_Journal_Fields::schema();
+        $labels = array();
+        foreach ( $names as $name ) {
+            if ( is_string( $name ) && isset( $schema[ $name ] ) && empty( $schema[ $name ]['readonly'] ) ) {
+                $labels[] = (string) $schema[ $name ]['label'];
+            }
+        }
+        return $labels;
+    }
+
+    /** Show the message a save left for this user and this entry, once. */
+    public static function render_notice() {
+        $screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+        if ( ! is_object( $screen ) || ! isset( $screen->post_type ) || Lunara_Journal_Fields::POST_TYPE !== $screen->post_type ) {
+            return;
+        }
+        $post_id = isset( $_GET['post'] ) && is_scalar( $_GET['post'] ) ? absint( $_GET['post'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only.
+        if ( ! $post_id ) {
+            return;
+        }
+        $key    = self::notice_key( $post_id );
+        $notice = get_transient( $key );
+        if ( ! is_array( $notice ) ) {
+            return;
+        }
+        delete_transient( $key );
+        $labels = isset( $notice['labels'] ) && is_array( $notice['labels'] ) ? array_filter( array_map( 'strval', $notice['labels'] ) ) : array();
+        $list   = $labels ? implode( ', ', $labels ) : '';
+        if ( ! empty( $notice['expired'] ) ) {
+            $text = 'The Journal Editorial Control box was not saved. This page was open for too long, or you signed in again, and the box could no longer be checked. The title and the text of the entry were saved. '
+                . ( '' !== $list ? 'Changes that were lost: ' . $list . '. Make them again on this page and save.' : 'If you changed a field in the box, make the change again on this page and save.' );
+        } elseif ( '' !== $list ) {
+            $text = 'These Journal fields kept their saved value, because the new value is not one the field can hold: ' . $list . '.';
+        } else {
+            return;
+        }
+        echo '<div class="notice notice-error"><p>' . esc_html( $text ) . '</p></div>';
     }
 
     /**
@@ -518,6 +620,11 @@ final class Lunara_Journal_Meta_Box {
 
         $value = self::coerce( $field, $raw );
         if ( null === $value ) {
+            // The field cannot hold what was typed. The stored value stays,
+            // and the editor is told, unless the control only repeats it.
+            if ( '' !== trim( $raw ) && ( ! is_scalar( $stored ) || trim( $raw ) !== trim( (string) $stored ) ) ) {
+                self::$refused[] = (string) $field['label'];
+            }
             return;
         }
         $value = (string) Lunara_Journal_Fields::sanitize( $name, $value );
@@ -568,7 +675,13 @@ final class Lunara_Journal_Meta_Box {
                 return $parts[1] . ' ' . ( isset( $parts[2] ) ? $parts[2] : '00:00' ) . ':' . ( isset( $parts[3] ) ? $parts[3] : '00' );
 
             case 'url':
-                return esc_url_raw( trim( $raw ) );
+                $raw = trim( $raw );
+                if ( '' === $raw ) {
+                    return '';
+                }
+                // An address WordPress rejects, such as a mistyped scheme, must not blank the stored one.
+                $url = esc_url_raw( $raw );
+                return '' === $url ? null : $url;
 
             // A length limit is a hint in the browser only. The bridge may have
             // stored a longer value, and a save here must not cut it.
@@ -613,14 +726,35 @@ final class Lunara_Journal_Meta_Box {
 
         $sub_fields  = Lunara_Journal_Fields::source_sub_fields();
         $reliability = $sub_fields['source_reliability'];
-        $rows        = array();
-        foreach ( Lunara_Journal_Fields::sanitize( Lunara_Journal_Fields::SOURCES, $posted ) as $row ) {
-            if ( ! isset( $reliability['choices'][ $row['source_reliability'] ] ) ) {
-                $row['source_reliability'] = $reliability['default'];
+
+        // A row that came back exactly as a stored row is drawn keeps every
+        // stored cell. Only a row the editor changed or added is cleaned. So
+        // one edited cell cannot rewrite the rows next to it.
+        $drawn  = array();
+        $in_use = array();
+        foreach ( $stored as $stored_row ) {
+            $drawn[ self::rows_digest( array( self::shown_source_row( $stored_row ) ) ) ][] = $stored_row;
+            $in_use[] = isset( $stored_row['source_reliability'] ) && is_scalar( $stored_row['source_reliability'] ) ? (string) $stored_row['source_reliability'] : '';
+        }
+
+        $rows = array();
+        foreach ( $posted as $typed_row ) {
+            $key = self::rows_digest( array( $typed_row ) );
+            if ( ! empty( $drawn[ $key ] ) ) {
+                $row = array_shift( $drawn[ $key ] );
+            } else {
+                $cleaned = Lunara_Journal_Fields::sanitize( Lunara_Journal_Fields::SOURCES, array( $typed_row ) );
+                $row     = $cleaned[0];
+                if ( in_array( $typed_row['source_reliability'], $in_use, true ) ) {
+                    // The select still posts a stored value the list does not name. Keep it.
+                    $row['source_reliability'] = $typed_row['source_reliability'];
+                } elseif ( ! isset( $reliability['choices'][ $row['source_reliability'] ] ) ) {
+                    $row['source_reliability'] = $reliability['default'];
+                }
             }
-            $content = $row;
+            $content = array_map( 'strval', $row );
             unset( $content['source_reliability'] );
-            if ( '' === implode( '', $content ) ) {
+            if ( '' === trim( implode( '', $content ) ) ) {
                 continue;
             }
             $rows[] = $row;

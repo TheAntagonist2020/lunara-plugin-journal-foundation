@@ -31,14 +31,31 @@ if (
 
         add_action(
             'admin_notices',
-            static function () use ( $running_folder, $skipped_folder ) {
+            static function () use ( $running_file, $running_folder, $skipped_file, $skipped_folder ) {
                 if ( ! current_user_can( 'activate_plugins' ) ) {
                     return;
                 }
+                // WordPress loads the plugin folders in sorted order, so the
+                // copy that runs can be the older one. The versions say which.
+                $running_version = defined( 'LUNARA_JOURNAL_FOUNDATION_VERSION' ) ? (string) LUNARA_JOURNAL_FOUNDATION_VERSION : '';
+                $skipped_header  = function_exists( 'get_file_data' ) ? get_file_data( $skipped_file, array( 'version' => 'Version' ) ) : array();
+                $skipped_version = isset( $skipped_header['version'] ) ? (string) $skipped_header['version'] : '';
+                $older_runs      = '' !== $running_version && '' !== $skipped_version && version_compare( $running_version, $skipped_version, '<' );
+
                 echo '<div class="notice notice-error"><p><strong>LUNARA FILM Journal Foundation is installed twice.</strong> ';
-                echo 'The copy in the plugin folder <code>' . esc_html( $running_folder ) . '</code> is running. ';
-                echo 'The copy in the plugin folder <code>' . esc_html( $skipped_folder ) . '</code> did not load. ';
-                echo 'Deactivate and delete the copy you do not need.</p></div>';
+                echo 'The copy in the plugin folder <code>' . esc_html( $running_folder ) . '</code>' . ( '' !== $running_version ? ' (version ' . esc_html( $running_version ) . ')' : '' ) . ' is running. ';
+                echo 'The copy in the plugin folder <code>' . esc_html( $skipped_folder ) . '</code>' . ( '' !== $skipped_version ? ' (version ' . esc_html( $skipped_version ) . ')' : '' ) . ' did not load. ';
+                if ( ! $older_runs ) {
+                    echo 'Deactivate and delete the copy you do not need.</p></div>';
+                    return;
+                }
+                echo 'The older copy is the one that runs, so this site does not have the newer code. Deactivate the older copy first. Then the newer copy loads. Delete the older copy after that.';
+                if ( '' !== $running_file && function_exists( 'plugin_basename' ) && function_exists( 'wp_nonce_url' ) ) {
+                    $plugin = plugin_basename( $running_file );
+                    $url    = wp_nonce_url( admin_url( 'plugins.php?action=deactivate&plugin=' . rawurlencode( $plugin ) ), 'deactivate-plugin_' . $plugin );
+                    echo ' <a href="' . esc_url( $url ) . '">Deactivate the copy in ' . esc_html( $running_folder ) . '</a>';
+                }
+                echo '</p></div>';
             }
         );
     } )( __FILE__ );

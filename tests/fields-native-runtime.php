@@ -191,6 +191,17 @@ function hook_has_callback( $tag, $callback ) {
 function register_activation_hook() {}
 function register_deactivation_hook() {}
 function plugin_dir_path( $file ) { return dirname( $file ) . DIRECTORY_SEPARATOR; }
+function plugin_basename( $file ) { return basename( dirname( $file ) ) . '/' . basename( $file ); }
+// Like WordPress: read a named header from the comment at the top of a file.
+function get_file_data( $file, array $headers ) {
+    $text = (string) file_get_contents( $file, false, null, 0, 8192 );
+    $data = array();
+    foreach ( $headers as $key => $name ) {
+        $data[ $key ] = 1 === preg_match( '/^[ \t\/*#@]*' . preg_quote( $name, '/' ) . ':(.*)$/mi', $text, $match ) ? trim( $match[1] ) : '';
+    }
+    return $data;
+}
+function wp_nonce_url( $url, $action ) { return $url . '&_wpnonce=' . rawurlencode( wp_create_nonce( $action ) ); }
 function plugins_url( $path = '', $plugin = '' ) { return 'https://example.com/wp-content/plugins/' . basename( dirname( $plugin ) ) . '/' . ltrim( $path, '/' ); }
 function flush_rewrite_rules() {}
 function wp_unschedule_hook( $hook ) { $GLOBALS['wp_unscheduled'][] = $hook; return 0; }
@@ -205,9 +216,10 @@ function get_option( $key, $default = false ) { return array_key_exists( $key, $
 function update_option( $key, $value ) { $GLOBALS['wp_options'][ $key ] = $value; return true; }
 function add_option( $key, $value ) { if ( array_key_exists( $key, $GLOBALS['wp_options'] ) ) { return false; } $GLOBALS['wp_options'][ $key ] = $value; return true; }
 function delete_option( $key ) { unset( $GLOBALS['wp_options'][ $key ] ); return true; }
-function get_transient() { return false; }
-function set_transient() { return true; }
-function delete_transient() { return true; }
+$GLOBALS['wp_transients'] = array();
+function get_transient( $key ) { return array_key_exists( $key, $GLOBALS['wp_transients'] ) ? $GLOBALS['wp_transients'][ $key ] : false; }
+function set_transient( $key, $value ) { $GLOBALS['wp_transients'][ $key ] = $value; return true; }
+function delete_transient( $key ) { unset( $GLOBALS['wp_transients'][ $key ] ); return true; }
 
 function sanitize_text_field( $value ) { return trim( preg_replace( '/[\r\n\t ]+/', ' ', strip_tags( (string) $value ) ) ); }
 function sanitize_textarea_field( $value ) { return trim( strip_tags( (string) $value ) ); }
@@ -217,7 +229,13 @@ function wp_strip_all_tags( $value ) { return strip_tags( (string) $value ); }
 function wp_kses_allowed_html() { return array(); }
 function wp_kses( $value ) { return (string) $value; }
 function wp_parse_url( $url, $component = -1 ) { return parse_url( $url, $component ); }
-function esc_url_raw( $value ) { return filter_var( (string) $value, FILTER_SANITIZE_URL ); }
+// Like WordPress: a scheme that is not allowed empties the address.
+function esc_url_raw( $value ) {
+    $value = (string) filter_var( trim( (string) $value ), FILTER_SANITIZE_URL );
+    if ( 1 === preg_match( '/^([a-z][a-z0-9+.\-]*):/i', $value, $scheme ) && ! in_array( strtolower( $scheme[1] ), array( 'http', 'https', 'ftp', 'mailto' ), true ) ) { return ''; }
+    return $value;
+}
+function esc_url( $value ) { return htmlspecialchars( (string) $value, ENT_QUOTES, 'UTF-8' ); }
 function esc_html( $value ) { return htmlspecialchars( (string) $value, ENT_QUOTES, 'UTF-8' ); }
 // Like WordPress: esc_attr() leaves an existing entity as it is, esc_textarea() encodes it again.
 function esc_attr( $value ) { return htmlspecialchars( (string) $value, ENT_QUOTES, 'UTF-8', false ); }
@@ -239,8 +257,12 @@ function current_user_can() { return $GLOBALS['wp_can']; }
 function user_can() { return $GLOBALS['wp_can']; }
 function wp_get_current_user() { return (object) array( 'ID' => 1, 'display_name' => 'Tester', 'user_login' => 'tester' ); }
 function get_current_user_id() { return 1; }
-function wp_nonce_field( $action, $name ) { echo '<input type="hidden" name="' . esc_attr( $name ) . '" value="' . esc_attr( 'nonce-for-' . $action ) . '" />'; }
-function wp_verify_nonce( $nonce, $action ) { return 'nonce-for-' . $action === $nonce ? 1 : false; }
+// A nonce is good for one nonce period. A test moves the period on to let every older nonce expire.
+$GLOBALS['wp_nonce_period'] = '';
+function wp_create_nonce( $action ) { return 'nonce-' . $GLOBALS['wp_nonce_period'] . 'for-' . $action; }
+// WordPress gives the field an id equal to its name. Its heartbeat script finds the field by that id.
+function wp_nonce_field( $action, $name ) { echo '<input type="hidden" id="' . esc_attr( $name ) . '" name="' . esc_attr( $name ) . '" value="' . esc_attr( wp_create_nonce( $action ) ) . '" />'; }
+function wp_verify_nonce( $nonce, $action ) { return wp_create_nonce( $action ) === $nonce ? 1 : false; }
 function wp_is_post_autosave() { return $GLOBALS['wp_is_autosave']; }
 function wp_is_post_revision() { return false; }
 
@@ -1028,6 +1050,115 @@ wp_set_object_terms( $emptied_post, array(), 'journal_section' );
 editor_save( $emptied_post, $emptied_form );
 native_assert( '' === (string) get_post_meta( $emptied_post, 'journal_primary_section', true ), 'When the editor removes the last section in the Journal Sections box, the meta must follow.' );
 
+// 7p. The edit screen stays open overnight, or the editor signs in again. The
+// post form still saves, because WordPress renews its own nonce over the
+// heartbeat. The box nonce must be renewed the same way.
+function box_notice( $post_id ) {
+    $_GET['post'] = (string) $post_id;
+    ob_start();
+    // Only the notices of the editor box. Other classes print theirs on other screens.
+    foreach ( isset( $GLOBALS['wp_filters']['admin_notices'] ) ? $GLOBALS['wp_filters']['admin_notices'] : array() as $callbacks ) {
+        foreach ( $callbacks as $entry ) {
+            if ( is_array( $entry[0] ) && 'Lunara_Journal_Meta_Box' === $entry[0][0] ) { call_user_func( $entry[0] ); }
+        }
+    }
+    unset( $_GET['post'] );
+    return trim( html_entity_decode( strip_tags( (string) ob_get_clean() ), ENT_QUOTES, 'UTF-8' ) );
+}
+function heartbeat_nonces( $post_id, $core_allows = true ) {
+    $response = array( 'wp-refresh-post-nonces' => $core_allows ? array( 'replace' => array( '_wpnonce' => wp_create_nonce( 'update-post_' . $post_id ) ) ) : array( 'check' => 1 ) );
+    $response = apply_filters( 'wp_refresh_nonces', $response, array( 'wp-refresh-post-nonces' => array( 'post_id' => (string) $post_id ) ), 'journal' );
+    return isset( $response['wp-refresh-post-nonces']['replace'] ) ? $response['wp-refresh-post-nonces']['replace'] : array();
+}
+$GLOBALS['wp_screen_post_type'] = 'journal';
+$open_post = journal_draft( 236, array_merge( $live_meta, array( 'journal_kicker' => 'Trailer Watch', 'journal_deck' => 'Original deck.', 'journal_bridge_locked' => 0, 'journal_source_items' => array( $variety ) ) ) );
+ob_start();
+Lunara_Journal_Meta_Box::render( get_post( $open_post ) );
+$open_html = ob_get_clean();
+$open_form = touch_controls( rendered_box_form( $open_post ), array( 'journal_kicker', 'journal_bridge_locked' ) );
+$open_form[ $fields_key ]['journal_kicker']        = 'Edited after a long open';
+$open_form[ $fields_key ]['journal_bridge_locked'] = '1';
+native_assert( '' === box_notice( $open_post ), 'Fixture: the screen shows no box message before any save.' );
+// A day passes. Every nonce of the page is too old now.
+$GLOBALS['wp_nonce_period'] = 'next-day-';
+$renewed = heartbeat_nonces( $open_post );
+native_assert( isset( $renewed[ Lunara_Journal_Meta_Box::NONCE_NAME ] ) && 1 === wp_verify_nonce( $renewed[ Lunara_Journal_Meta_Box::NONCE_NAME ], Lunara_Journal_Meta_Box::NONCE_ACTION . '_' . $open_post ), 'When WordPress renews the nonces of the edit screen, the box nonce must be renewed with them.' );
+native_assert( 1 === preg_match( '/<input[^>]*\sid="' . preg_quote( Lunara_Journal_Meta_Box::NONCE_NAME, '/' ) . '"[^>]*\sname="' . preg_quote( Lunara_Journal_Meta_Box::NONCE_NAME, '/' ) . '"/', $open_html ), 'The renewed nonce is written into the field with that id, so the box must draw its nonce field under it.' );
+$GLOBALS['wp_posts'][237] = new WP_Post( array( 'ID' => 237, 'post_type' => 'post', 'post_status' => 'draft' ) );
+native_assert( ! isset( heartbeat_nonces( 237 )[ Lunara_Journal_Meta_Box::NONCE_NAME ] ), 'A post of another type gets no box nonce.' );
+native_assert( ! isset( heartbeat_nonces( $open_post, false )[ Lunara_Journal_Meta_Box::NONCE_NAME ] ), 'When WordPress renews nothing for this user and post, the box nonce is not handed out either.' );
+$GLOBALS['wp_can'] = false;
+native_assert( ! isset( heartbeat_nonces( $open_post )[ Lunara_Journal_Meta_Box::NONCE_NAME ] ), 'A user who may not edit the entry gets no box nonce.' );
+$GLOBALS['wp_can'] = true;
+
+// The heartbeat did not get through. The stale nonce saves nothing, as before, and the editor is told.
+editor_save( $open_post, $open_form );
+native_assert( 'Trailer Watch' === get_post_meta( $open_post, 'journal_kicker', true ) && array() === $GLOBALS['wp_meta_writes'], 'Fixture: a form with an expired box nonce saves no field.' );
+$expired_notice = box_notice( $open_post );
+native_assert( false !== strpos( $expired_notice, $schema['journal_kicker']['label'] ) && false !== strpos( $expired_notice, $schema['journal_bridge_locked']['label'] ) && false === strpos( $expired_notice, $schema['journal_deck']['label'] ), 'After a save that dropped the box, the screen must name the fields whose changes were lost, and only those. Got: ' . $expired_notice );
+native_assert( '' === box_notice( $open_post ), 'The message is shown once.' );
+// With the renewed nonce in the field, the same edits are saved and nothing is reported.
+$open_form[ Lunara_Journal_Meta_Box::NONCE_NAME ] = $renewed[ Lunara_Journal_Meta_Box::NONCE_NAME ];
+editor_save( $open_post, $open_form );
+native_assert( 'Edited after a long open' === get_post_meta( $open_post, 'journal_kicker', true ) && '1' === (string) get_post_meta( $open_post, 'journal_bridge_locked', true ) && '' === box_notice( $open_post ), 'With the renewed nonce the edits made on a long-open page must be saved, with no message.' );
+
+// 7q. A value the box cannot store is left out, and the editor is told which.
+// A mistyped address must not blank the stored one.
+$refuse_post = journal_draft( 238, array_merge( $live_meta, array( 'journal_primary_year' => '2026', 'journal_last_ai_reviewed_at' => '2026-11-30 10:00:00', 'journal_trailer_url' => 'https://www.youtube.com/watch?v=abc', 'journal_kicker' => 'Kept' ) ) );
+$refuse_form = touch_controls( rendered_box_form( $refuse_post ), array( 'journal_primary_year', 'journal_last_ai_reviewed_at', 'journal_trailer_url', 'journal_kicker' ) );
+$refuse_form[ $fields_key ]['journal_primary_year']        = '20224';
+$refuse_form[ $fields_key ]['journal_last_ai_reviewed_at'] = '12/02/2026 10:00';
+$refuse_form[ $fields_key ]['journal_trailer_url']         = 'htps://www.youtube.com/watch?v=xyz';
+$refuse_form[ $fields_key ]['journal_kicker']              = 'Changed';
+editor_save( $refuse_post, $refuse_form );
+native_assert( '2026' === get_post_meta( $refuse_post, 'journal_primary_year', true ) && '2026-11-30 10:00:00' === get_post_meta( $refuse_post, 'journal_last_ai_reviewed_at', true ), 'Fixture: a year out of range and a date in another format leave the stored values alone.' );
+native_assert( 'https://www.youtube.com/watch?v=abc' === get_post_meta( $refuse_post, 'journal_trailer_url', true ), 'An address with a mistyped scheme must not blank the stored address. Got: ' . get_post_meta( $refuse_post, 'journal_trailer_url', true ) );
+native_assert( 'Changed' === get_post_meta( $refuse_post, 'journal_kicker', true ), 'The valid controls of the same form are still saved.' );
+$refused_notice = box_notice( $refuse_post );
+foreach ( array( 'journal_primary_year', 'journal_last_ai_reviewed_at', 'journal_trailer_url' ) as $refused_name ) {
+    native_assert( false !== strpos( $refused_notice, $schema[ $refused_name ]['label'] ), 'The screen must name the field whose value was refused: ' . $schema[ $refused_name ]['label'] . '. Got: ' . $refused_notice );
+}
+native_assert( false === strpos( $refused_notice, $schema['journal_kicker']['label'] ), 'A field that was saved must not be named as refused.' );
+// An emptied address is a real edit, and a form with no edit reports nothing.
+$clear_form = touch_controls( rendered_box_form( $refuse_post ), array( 'journal_trailer_url' ) );
+$clear_form[ $fields_key ]['journal_trailer_url'] = '';
+editor_save( $refuse_post, $clear_form );
+native_assert( '' === get_post_meta( $refuse_post, 'journal_trailer_url', true ) && '' === box_notice( $refuse_post ), 'An address the editor emptied must be cleared, with no message.' );
+
+// 7r. One edited source cell must not rewrite the rows next to it. Older rows
+// hold values the form would not write today: an unlisted reliability, markup, a trailing space.
+$legacy_rows = array(
+    array_merge( $variety, array( 'source_author' => 'First Author' ) ),
+    array_merge( $deadline, array( 'source_headline' => 'Studio says <em>Dune</em> is "done"  & dusted', 'source_reliability' => 'official' ) ),
+    array( 'source_headline' => 'Third', 'source_publication' => 'Trade', 'source_author' => 'Jane Doe ', 'source_url' => 'https://example.com/third', 'source_published_at' => '2026-07-01', 'source_reliability' => 'trade', 'source_excerpt' => "Budget talk.\r\nSecond <b>line</b>. " ),
+);
+$rows_post   = journal_draft( 239, row_shaped_sources( $legacy_rows ) );
+$rows_stored = Lunara_Journal_Fields::get( $rows_post, 'journal_source_items' );
+$rows_form   = touch_controls( rendered_box_form( $rows_post ), array( 'journal_source_items' ) );
+// Add Source and then Remove: the list is marked and comes back as it was drawn.
+editor_save( $rows_post, $rows_form );
+native_assert( $rows_stored === Lunara_Journal_Fields::get( $rows_post, 'journal_source_items' ) && array() === $GLOBALS['wp_meta_writes'], 'A source list that comes back as it was drawn must not be rewritten, also when the editor added a row and removed it. Wrote: ' . implode( ', ', $GLOBALS['wp_meta_writes'] ) );
+// The editor corrects the author of the first row only.
+$rows_form[ $fields_key ]['journal_source_items'][0]['source_author'] = 'Corrected Author';
+editor_save( $rows_post, $rows_form );
+$rows_after = Lunara_Journal_Fields::get( $rows_post, 'journal_source_items' );
+native_assert( 'Corrected Author' === $rows_after[0]['source_author'], 'Fixture: the edited cell was saved.' );
+native_assert( $rows_stored[1] === $rows_after[1] && $rows_stored[2] === $rows_after[2], 'The rows the editor did not change must keep every stored cell. Got: ' . wp_json_encode( array_slice( $rows_after, 1 ) ) );
+// The editor edits the second row and leaves its reliability select alone. The stored value stays.
+$rows_form = touch_controls( rendered_box_form( $rows_post ), array( 'journal_source_items' ) );
+$rows_form[ $fields_key ]['journal_source_items'][1]['source_publication'] = 'Deadline Hollywood';
+$rows_form[ $fields_key ]['journal_source_items']['new1']                   = array( 'source_headline' => 'Added', 'source_url' => 'https://example.com/added', 'source_reliability' => 'made-up' );
+editor_save( $rows_post, $rows_form );
+$rows_after = Lunara_Journal_Fields::get( $rows_post, 'journal_source_items' );
+native_assert( 'Deadline Hollywood' === $rows_after[1]['source_publication'] && 'official' === $rows_after[1]['source_reliability'], 'An edited row must keep a stored reliability the list does not name, while its select still posts it.' );
+native_assert( $rows_stored[2] === $rows_after[2] && 'unknown' === $rows_after[3]['source_reliability'], 'A reliability that is neither listed nor stored falls back to Unknown, and the untouched row is still as stored.' );
+// The editor removes the first row. The others move up and keep their cells.
+$rows_form = touch_controls( rendered_box_form( $rows_post ), array( 'journal_source_items' ) );
+unset( $rows_form[ $fields_key ]['journal_source_items'][0] );
+editor_save( $rows_post, $rows_form );
+$rows_after = Lunara_Journal_Fields::get( $rows_post, 'journal_source_items' );
+native_assert( 3 === count( $rows_after ) && $rows_stored[2] === $rows_after[1], 'After a row is removed, the rows below it must keep every stored cell.' );
+
 // ---------------------------------------------------------------------------
 // 8. Content model, post meta registration, health and deactivation.
 // ---------------------------------------------------------------------------
@@ -1095,6 +1226,24 @@ ob_start();
 call_user_func( $notice_callback );
 native_assert( '' === ob_get_clean(), 'The duplicate notice is for users who manage plugins only.' );
 $GLOBALS['wp_can'] = true;
+
+// WordPress loads plugin folders in sorted order, so an old copy can be the
+// one that runs. The notice must say which copy is older, and offer to
+// switch the old running copy off. The copy below reads as a newer release.
+$newer_dir = $copy_root . '/lunara-plugin-journal-foundation-newer';
+mkdir( $newer_dir, 0777, true );
+$newer_file    = $newer_dir . '/lunara-journal-foundation.php';
+$newer_version = ( (int) LUNARA_JOURNAL_FOUNDATION_VERSION + 1 ) . '.0.0';
+file_put_contents( $newer_file, preg_replace( '/^( \* Version:\s*).+$/m', '${1}' . $newer_version, file_get_contents( $plugin_file ), 1 ) );
+include $newer_file;
+$newer_callback = end( $GLOBALS['wp_filters']['admin_notices'][10] )[0];
+ob_start();
+call_user_func( $newer_callback );
+$older_runs = ob_get_clean();
+native_assert( false !== strpos( $older_runs, LUNARA_JOURNAL_FOUNDATION_VERSION ) && false !== strpos( $older_runs, $newer_version ), 'The duplicate notice must give the version of each copy. Got: ' . strip_tags( $older_runs ) );
+$deactivate = 'action=deactivate&plugin=' . rawurlencode( plugin_basename( $plugin_file ) );
+native_assert( false !== strpos( html_entity_decode( $older_runs ), $deactivate ), 'When the running copy is the older one, the notice must offer to deactivate that copy. Got: ' . $older_runs );
+native_assert( false === strpos( html_entity_decode( $notice ), 'action=deactivate' ) && strip_tags( $notice ) !== strip_tags( $older_runs ), 'When both copies have one version, no copy is called the older one.' );
 
 // OPcache declares a plain top-level class when it loads a cached file, before
 // any line of the file runs. So the guard must also hold for a copy that
