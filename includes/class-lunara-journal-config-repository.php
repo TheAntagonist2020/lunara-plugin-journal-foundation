@@ -11,15 +11,32 @@ final class Lunara_Journal_Config_Repository {
     const OPTION_ACTIVE   = 'lunara_journal_control_plane_active_version';
     const OPTION_MIGRATED = 'lunara_journal_control_plane_migrated_at';
 
+    /**
+     * True while the first version is being built. A read of the active
+     * configuration from inside that work gets the code defaults instead of
+     * starting the same work again.
+     *
+     * @var bool
+     */
+    private static $creating_default_version = false;
+
     public static function ensure_default_version() {
+        if ( self::$creating_default_version ) {
+            return;
+        }
         $versions = self::get_versions();
         if ( ! empty( $versions ) ) {
             return;
         }
 
-        $legacy = Lunara_Journal_Migration::collect_legacy_settings();
-        $config = Lunara_Journal_Config_Schema::sanitize_config( Lunara_Journal_Config_Schema::default_config( $legacy ) );
-        self::create_and_activate( $config, 'Initial active Control Plane version.', 'system' );
+        self::$creating_default_version = true;
+        try {
+            $legacy = Lunara_Journal_Migration::collect_legacy_settings();
+            $config = Lunara_Journal_Config_Schema::sanitize_config( Lunara_Journal_Config_Schema::default_config( $legacy ) );
+            self::create_and_activate( $config, 'Initial active Control Plane version.', 'system' );
+        } finally {
+            self::$creating_default_version = false;
+        }
     }
 
     public static function get_versions() {
