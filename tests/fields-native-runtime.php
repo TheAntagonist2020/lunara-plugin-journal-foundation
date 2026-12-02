@@ -39,6 +39,7 @@ $GLOBALS['wp_options'] = array(
 $GLOBALS['wp_posts']           = array();
 $GLOBALS['wp_meta']            = array();
 $GLOBALS['wp_meta_writes']     = array();
+$GLOBALS['wp_meta_refuse']     = array();
 $GLOBALS['wp_terms']           = array( 'journal_section' => array( 3 => 'News', 5 => 'Awards Season' ) );
 $GLOBALS['wp_object_terms']    = array();
 $GLOBALS['wp_next_post_id']    = 1000;
@@ -218,7 +219,8 @@ function wp_kses( $value ) { return (string) $value; }
 function wp_parse_url( $url, $component = -1 ) { return parse_url( $url, $component ); }
 function esc_url_raw( $value ) { return filter_var( (string) $value, FILTER_SANITIZE_URL ); }
 function esc_html( $value ) { return htmlspecialchars( (string) $value, ENT_QUOTES, 'UTF-8' ); }
-function esc_attr( $value ) { return htmlspecialchars( (string) $value, ENT_QUOTES, 'UTF-8' ); }
+// Like WordPress: esc_attr() leaves an existing entity as it is, esc_textarea() encodes it again.
+function esc_attr( $value ) { return htmlspecialchars( (string) $value, ENT_QUOTES, 'UTF-8', false ); }
 function esc_textarea( $value ) { return htmlspecialchars( (string) $value, ENT_QUOTES, 'UTF-8' ); }
 function wp_slash( $value ) { return is_array( $value ) ? array_map( 'wp_slash', $value ) : ( is_string( $value ) ? addslashes( $value ) : $value ); }
 function wp_unslash( $value ) { return is_array( $value ) ? array_map( 'wp_unslash', $value ) : ( is_string( $value ) ? stripslashes( $value ) : $value ); }
@@ -275,6 +277,8 @@ function get_posts( $args ) {
 
 // Post meta, shaped like WordPress: key => list of values, unslashed on write.
 function update_post_meta( $post_id, $key, $value ) {
+    // A write the database refuses. WordPress returns false and stores nothing.
+    if ( in_array( $post_id . ':' . $key, $GLOBALS['wp_meta_refuse'], true ) ) { return false; }
     $value = wp_unslash( $value );
     if ( isset( $GLOBALS['wp_meta'][ $post_id ][ $key ] ) && 1 === count( $GLOBALS['wp_meta'][ $post_id ][ $key ] ) && $GLOBALS['wp_meta'][ $post_id ][ $key ][0] === $value ) {
         return false;
@@ -500,6 +504,15 @@ Lunara_Journal_Fields::set( $row_post, 'journal_source_items', array( array( 'so
 $partial = get_post_meta( $row_post, 'journal_source_items', true );
 native_assert( $source_keys === array_keys( $partial[0] ) && 'https://example.com/partial' === $partial[0]['source_url'], 'set() must store every row with exactly the seven sub-field keys.' );
 
+// A write that the database refuses must not cost the entry its sources.
+$fragile        = journal_draft( 213, row_shaped_sources( array( $variety ) ) );
+$fragile_before = $GLOBALS['wp_meta'][ $fragile ];
+$GLOBALS['wp_meta_refuse'] = array( $fragile . ':journal_source_items' );
+$refused_write  = Lunara_Journal_Fields::set( $fragile, 'journal_source_items', array( $deadline ) );
+$GLOBALS['wp_meta_refuse'] = array();
+native_assert( false === $refused_write && $fragile_before === $GLOBALS['wp_meta'][ $fragile ], 'When the array write fails, set() must keep every old source row.' );
+native_assert( array( $variety ) === Lunara_Journal_Fields::get( $fragile, 'journal_source_items' ) && true === Lunara_Journal_Validator::validate_post( $fragile )['valid'], 'After a failed write the entry must still read and validate with its old sources.' );
+
 // ---------------------------------------------------------------------------
 // 5. Scalar and list fields round trip as plain post meta.
 // ---------------------------------------------------------------------------
@@ -547,6 +560,23 @@ native_assert( is_array( get_post_meta( $ingested['post_id'], 'journal_source_it
 native_assert( 'https://example.com/still.jpg' === get_post_meta( $ingested['post_id'], Lunara_Journal_Image_Sideload::TRIGGER_URL, true ), 'A source image URL in the field map must queue the guarded image attach.' );
 native_assert( 'A still from the film' === get_post_meta( $ingested['post_id'], Lunara_Journal_Image_Sideload::TRIGGER_ALT, true ), 'The queued image attach must carry the supplied description.' );
 native_assert( (int) term_exists( 'News', 'journal_section' ) === (int) Lunara_Journal_Fields::get( $ingested['post_id'], 'journal_primary_section' ), 'Ingest must store the primary section as post meta.' );
+
+// A write of the primary section also sets the Journal Section term.
+$section_post = journal_draft( 214, array( 'journal_primary_section' => '3', 'journal_kicker' => 'Stored Kicker', 'journal_source_items' => array( $variety ) ) );
+wp_set_object_terms( $section_post, array( 3 ), 'journal_section' );
+$updated = Lunara_Journal_Foundation::rest_update_draft( new WP_REST_Request( array( 'id' => $section_post, '_compact' => 1 ), array( 'fields' => array( 'journal_primary_section' => 5 ) ) ) );
+native_assert( ! is_wp_error( $updated ) && 5 === (int) Lunara_Journal_Fields::get( $section_post, 'journal_primary_section' ), 'The bridge must be able to change the primary section.' );
+native_assert( array( 5 ) === wp_get_object_terms( $section_post, 'journal_section' ), 'A bridge write of the primary section must move the Journal Section term with it.' );
+$title_before = get_post( $section_post )->post_title;
+$refused      = Lunara_Journal_Foundation::rest_update_draft( new WP_REST_Request( array( 'id' => $section_post, '_compact' => 1 ), array( 'title' => 'Must not be saved', 'fields' => array( 'journal_kicker' => 'Must not be saved', 'journal_primary_section' => 404 ) ) ) );
+native_assert( is_wp_error( $refused ) && 'lunara_bridge_unknown_section' === $refused->get_error_code(), 'The bridge must refuse a primary section that is not a Journal Section.' );
+native_assert( $title_before === get_post( $section_post )->post_title && 'Stored Kicker' === Lunara_Journal_Fields::get( $section_post, 'journal_kicker' ) && array( 5 ) === wp_get_object_terms( $section_post, 'journal_section' ), 'A refused bridge update must save nothing.' );
+native_assert( false === Lunara_Journal_Fields::set( $section_post, 'journal_primary_section', 404 ) && false === Lunara_Journal_Fields::set( $section_post, 'journal_primary_section', 'Awards Season' ) && 5 === (int) Lunara_Journal_Fields::get( $section_post, 'journal_primary_section' ), 'The field layer must refuse a primary section that is not a term ID of the taxonomy.' );
+wp_set_object_terms( $section_post, array( 3, 5 ), 'journal_section' );
+Lunara_Journal_Fields::set( $section_post, 'journal_primary_section', 3 );
+native_assert( array( 3, 5 ) === wp_get_object_terms( $section_post, 'journal_section' ) && 3 === (int) Lunara_Journal_Fields::get( $section_post, 'journal_primary_section' ), 'An entry that already has the section must keep its other sections.' );
+Lunara_Journal_Fields::set( $section_post, 'journal_primary_section', '' );
+native_assert( '' === Lunara_Journal_Fields::get( $section_post, 'journal_primary_section' ) && array( 3, 5 ) === wp_get_object_terms( $section_post, 'journal_section' ), 'Clearing the primary section through the field layer must leave the terms alone.' );
 
 // ---------------------------------------------------------------------------
 // 7. The editor box saves only its own form.
@@ -669,7 +699,7 @@ native_assert( array() === $GLOBALS['wp_meta_writes'], 'Saving an unchanged form
 
 // 7f. A stored list stays a list when the editor clears nothing and changes nothing.
 $list_post = journal_draft( 211, array( 'journal_people' => array(), 'journal_studios_platforms' => array( 'A24', 'Neon' ) ) );
-$_POST     = array_merge( box_form( array( 'journal_people' => '', 'journal_studios_platforms' => 'A24, Neon' ) ), array( Lunara_Journal_Meta_Box::NONCE_NAME => 'nonce-for-' . Lunara_Journal_Meta_Box::NONCE_ACTION . '_' . $list_post ) );
+$_POST     = array_merge( box_form( array( 'journal_people' => '', 'journal_studios_platforms' => "A24\r\nNeon" ) ), array( Lunara_Journal_Meta_Box::NONCE_NAME => 'nonce-for-' . Lunara_Journal_Meta_Box::NONCE_ACTION . '_' . $list_post ) );
 save_box( $list_post );
 native_assert( array() === get_post_meta( $list_post, 'journal_people', true ) && array( 'A24', 'Neon' ) === get_post_meta( $list_post, 'journal_studios_platforms', true ) && array() === $GLOBALS['wp_meta_writes'], 'Fields stored as lists must keep their shape through an unchanged save.' );
 
@@ -746,6 +776,131 @@ native_assert( 2 === count( $GLOBALS['wp_enqueued'] ), 'The box stylesheet and s
 foreach ( $GLOBALS['wp_enqueued'] as $asset_url ) {
     native_assert( is_file( dirname( __DIR__ ) . '/assets/admin/' . basename( $asset_url ) ), 'An enqueued box asset must exist in the plugin: ' . $asset_url );
 }
+
+// 7j. The edit screen, end to end: the form as a browser posts it, saved in
+// the order WordPress uses. The status change fires first, then the save hooks.
+function rendered_box_form( $post_id ) {
+    ob_start();
+    Lunara_Journal_Meta_Box::render( get_post( $post_id ) );
+    $html     = ob_get_clean();
+    $document = new DOMDocument();
+    libxml_use_internal_errors( true );
+    $document->loadHTML( '<?xml encoding="UTF-8"><div>' . $html . '</div>' );
+    libxml_clear_errors();
+    $xpath = new DOMXPath( $document );
+    $pairs = array();
+    // A browser does not submit the content of a template.
+    foreach ( $xpath->query( '//*[@name][not(ancestor::template)]' ) as $control ) {
+        $tag = strtolower( $control->nodeName );
+        if ( 'select' === $tag ) {
+            $selected = $xpath->query( './option[@selected]', $control );
+            $option   = $selected->length ? $selected->item( 0 ) : $xpath->query( './option', $control )->item( 0 );
+            $value    = $option ? $option->getAttribute( 'value' ) : '';
+        } elseif ( 'textarea' === $tag ) {
+            // A browser posts every line break of a textarea as CR LF.
+            $value = str_replace( "\n", "\r\n", $control->textContent );
+        } elseif ( 'checkbox' === $control->getAttribute( 'type' ) ) {
+            if ( ! $control->hasAttribute( 'checked' ) ) { continue; }
+            $value = $control->getAttribute( 'value' );
+        } else {
+            $value = $control->getAttribute( 'value' );
+        }
+        $pairs[] = rawurlencode( $control->getAttribute( 'name' ) ) . '=' . rawurlencode( $value );
+    }
+    parse_str( implode( '&', $pairs ), $form );
+    return $form;
+}
+function editor_save( $post_id, array $form, $new_status = null ) {
+    $_POST = wp_slash( $form );
+    $GLOBALS['wp_meta_writes'] = array();
+    $post = get_post( $post_id );
+    $old  = $post->post_status;
+    if ( null !== $new_status ) { $post->post_status = $new_status; }
+    fire_hook( 'transition_post_status', $post->post_status, $old, $post );
+    fire_hook( 'save_post_journal', $post_id, $post, true );
+    $_POST = array();
+}
+$fields_key = Lunara_Journal_Meta_Box::FIELD_KEY;
+$live_meta  = array(
+    'journal_status'           => 'needs_chatgpt_review',
+    'journal_ready_for_review' => 1,
+    'journal_priority'         => 'normal',
+    'journal_writer_source'    => 'dispatch',
+    'journal_primary_section'  => '3',
+);
+
+// An Update with no edit writes nothing at all.
+$noop_post = journal_draft( 220, array_merge(
+    row_shaped_sources( array( array_merge( $variety, array( 'source_excerpt' => "First line.\nSecond line." ) ), $deadline ) ),
+    $live_meta,
+    array(
+        'journal_kicker'                 => 'Tom &amp; Jerry &#8217;26',
+        'journal_deck'                   => "Line one.\nLine two.",
+        'journal_original_dispatch_copy' => "Paragraph one.\n\nParagraph two.",
+        'journal_studios_platforms'      => array( 'Warner Bros., Discovery', 'A24' ),
+        'journal_people'                 => array( 'Greta Gerwig', 'Rodrigo Prieto' ),
+        'journal_primary_year'           => '2026',
+        'journal_trailer_url'            => 'https://example.com/trailer?a=1&b=2',
+    )
+) );
+wp_set_object_terms( $noop_post, array( 3 ), 'journal_section' );
+$noop_before = $GLOBALS['wp_meta'][ $noop_post ];
+$noop_form   = rendered_box_form( $noop_post );
+native_assert( isset( $noop_form[ Lunara_Journal_Meta_Box::NONCE_NAME ] ) && "Line one.\r\nLine two." === $noop_form[ $fields_key ]['journal_deck'], 'Fixture: the form carries the nonce, and its line breaks arrive as CR LF.' );
+native_assert( 'Tom &amp; Jerry &#8217;26' === $noop_form[ $fields_key ]['journal_kicker'], 'A text input must hand back the stored text exactly, entities included.' );
+native_assert( "Warner Bros., Discovery\r\nA24" === $noop_form[ $fields_key ]['journal_studios_platforms'], 'A stored list must be drawn one entry per line.' );
+editor_save( $noop_post, $noop_form );
+native_assert( array() === $GLOBALS['wp_meta_writes'], 'An Update with no edit must write no meta. Wrote: ' . implode( ', ', $GLOBALS['wp_meta_writes'] ) );
+native_assert( $noop_before === $GLOBALS['wp_meta'][ $noop_post ], 'An Update with no edit must leave multi-line text, entities, lists and row-shaped sources as stored.' );
+
+// A real edit still saves, with one kind of line break, and a comma stays inside its entry.
+$edited_form = $noop_form;
+$edited_form[ $fields_key ]['journal_deck']              = "Line one.\r\nLine three.";
+$edited_form[ $fields_key ]['journal_studios_platforms'] = "Warner Bros., Discovery\r\nA24\r\nNeon";
+$edited_form[ $fields_key ]['journal_source_items'][1]['source_author'] = 'B. Reporter';
+editor_save( $noop_post, $edited_form );
+native_assert( "Line one.\nLine three." === get_post_meta( $noop_post, 'journal_deck', true ), 'An edited textarea must be stored with plain line breaks.' );
+native_assert( array( 'Warner Bros., Discovery', 'A24', 'Neon' ) === get_post_meta( $noop_post, 'journal_studios_platforms', true ), 'A list entry that holds a comma must stay one entry.' );
+$edited_sources = get_post_meta( $noop_post, 'journal_source_items', true );
+native_assert( is_array( $edited_sources ) && 'B. Reporter' === $edited_sources[1]['source_author'] && "First line.\nSecond line." === $edited_sources[0]['source_excerpt'], 'An edited source list must be stored as one array, with plain line breaks.' );
+native_assert( 'Tom &amp; Jerry &#8217;26' === get_post_meta( $noop_post, 'journal_kicker', true ) && "Paragraph one.\n\nParagraph two." === get_post_meta( $noop_post, 'journal_original_dispatch_copy', true ), 'Fields the editor did not touch must stay as stored when another field is edited.' );
+
+// Publish from the edit screen. The form still shows the status of the draft.
+$click_post = journal_draft( 221, array_merge( $live_meta, array( 'journal_source_items' => array( $variety ) ) ) );
+wp_set_object_terms( $click_post, array( 3 ), 'journal_section' );
+$click_form = rendered_box_form( $click_post );
+native_assert( 'needs_chatgpt_review' === $click_form[ $fields_key ]['journal_status'] && '1' === $click_form[ $fields_key ]['journal_ready_for_review'], 'Fixture: the posted form carries the review status and the ready flag.' );
+editor_save( $click_post, $click_form, 'publish' );
+native_assert( 'published' === Lunara_Journal_Fields::get( $click_post, 'journal_status' ), 'An entry published from the edit screen must read published. The posted form must not put the review status back.' );
+native_assert( ! in_array( Lunara_Journal_Fields::get( $click_post, 'journal_ready_for_review' ), array( 1, '1', true ), true ), 'An entry published from the edit screen must have the ready-for-review flag cleared.' );
+
+// The editor changed the status select and clicked Publish in one go. The publish wins.
+$both_post = journal_draft( 222, array_merge( $live_meta, array( 'journal_source_items' => array( $variety ) ) ) );
+$both_form = rendered_box_form( $both_post );
+$both_form[ $fields_key ]['journal_status'] = 'editor_approved';
+editor_save( $both_post, $both_form, 'publish' );
+native_assert( 'published' === Lunara_Journal_Fields::get( $both_post, 'journal_status' ), 'A publish must set the status after the box has saved the form.' );
+
+// The block editor publishes first and posts the box in a later request.
+$late_post = journal_draft( 223, array_merge( $live_meta, array( 'journal_source_items' => array( $variety ) ) ) );
+$late_form = rendered_box_form( $late_post );
+editor_save( $late_post, array(), 'publish' );
+editor_save( $late_post, $late_form );
+native_assert( 'published' === Lunara_Journal_Fields::get( $late_post, 'journal_status' ) && ! in_array( Lunara_Journal_Fields::get( $late_post, 'journal_ready_for_review' ), array( 1, '1', true ), true ), 'A form drawn before the publish and posted after it must not undo the published state.' );
+// A person may still set a status on purpose.
+$held_form = rendered_box_form( $late_post );
+native_assert( 'published' === $held_form[ $fields_key ]['journal_status'], 'Fixture: the form of the live entry shows Published.' );
+$held_form[ $fields_key ]['journal_status'] = 'held';
+editor_save( $late_post, $held_form );
+native_assert( 'held' === Lunara_Journal_Fields::get( $late_post, 'journal_status' ), 'A status the editor chose on purpose must be saved.' );
+
+// An older live entry with no stored status. An Update must not stamp it as waiting for review.
+$old_post = journal_draft( 224, array( 'journal_source_items' => array( $variety ) ) );
+get_post( $old_post )->post_status = 'publish';
+$old_form = rendered_box_form( $old_post );
+native_assert( 'published' === $old_form[ $fields_key ]['journal_status'], 'A live entry with no stored status must show Published.' );
+editor_save( $old_post, $old_form );
+native_assert( 'needs_chatgpt_review' !== Lunara_Journal_Fields::get( $old_post, 'journal_status' ) && 'publish' === get_post_status( $old_post ), 'An Update of a live entry with no stored status must not mark it as needing review.' );
 
 // ---------------------------------------------------------------------------
 // 8. Content model, post meta registration, health and deactivation.

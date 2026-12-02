@@ -913,6 +913,18 @@ final class Lunara_Journal_Foundation {
             return new WP_Error( 'lunara_bridge_no_status_change', 'The bridge does not accept post status changes. Publish, future, delete, and trash actions are refused.', array( 'status' => 400 ) );
         }
 
+        // The primary section also sets the Journal Section term. Refuse a
+        // value that is not a section before anything is written.
+        foreach ( array( 'acf', 'fields' ) as $map_key ) {
+            if ( ! isset( $body[ $map_key ] ) || ! is_array( $body[ $map_key ] ) || ! array_key_exists( Lunara_Journal_Fields::PRIMARY_SECTION, $body[ $map_key ] ) ) {
+                continue;
+            }
+            $section = $body[ $map_key ][ Lunara_Journal_Fields::PRIMARY_SECTION ];
+            if ( ! in_array( $section, array( null, '', 0, '0', false ), true ) && ! Lunara_Journal_Fields::is_section_term( $section ) ) {
+                return new WP_Error( 'lunara_bridge_unknown_section', 'journal_primary_section must be the ID of an existing Journal Section. Nothing was saved.', array( 'status' => 400 ) );
+            }
+        }
+
         $update = array( 'ID' => $post->ID );
         if ( array_key_exists( 'title', $body ) ) {
             $update['post_title'] = wp_strip_all_tags( (string) $body['title'] );

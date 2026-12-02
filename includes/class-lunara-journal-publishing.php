@@ -2,10 +2,10 @@
 /**
  * Delivery worker for the private Journal Desk.
  *
- * One hourly tick serves three lanes: the automatic lane, an approved
- * reserve, and timed delivery. A tick delivers at most one entry. The daily
- * cap and the spacing count every published Journal entry, whatever path
- * published it.
+ * One hourly tick serves three lanes: timed delivery, the automatic lane,
+ * and an approved reserve. A tick delivers at most one entry. A timed item
+ * that is due goes first. The daily cap and the spacing count every
+ * published Journal entry, whatever path published it.
  */
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
@@ -223,41 +223,58 @@ final class Lunara_Journal_Publishing {
     /**
      * One tick delivers at most one entry, whatever the lane.
      *
-     * The automatic lane goes first. A reserve item fills a day that has
-     * nothing. A cadence draft with the hold lifted shares the daily cap and
-     * the spacing. A timed item goes out once its time has passed.
+     * A timed item that a person approved goes first once its time has
+     * passed. Its approval can end before the next tick, so it must not wait
+     * behind the automatic lane. Then the automatic lane. Then a reserve item
+     * for a day that has nothing, or a cadence draft with the hold lifted,
+     * which shares the daily cap and the spacing.
      */
     public static function tick() {
         return Lunara_Journal_Desk_API::with_delivery_lock( static function () {
             $now = self::now();
-            if ( class_exists( 'Lunara_Journal_Autopublish' ) ) {
-                $automatic = Lunara_Journal_Autopublish::run( $now );
-                if ( is_array( $automatic ) && ! empty( $automatic['published'] ) ) { return; }
-            }
             $posts = self::approved_posts();
             usort( $posts, static function ( $a, $b ) {
                 $left = get_post_meta( $a->ID, self::META, true ); $right = get_post_meta( $b->ID, self::META, true );
                 return ( (int) ( $left['publish_at'] ?? PHP_INT_MAX ) ?: PHP_INT_MAX ) <=> ( (int) ( $right['publish_at'] ?? PHP_INT_MAX ) ?: PHP_INT_MAX );
             } );
-            foreach ( $posts as $post ) {
-                $approval = get_post_meta( $post->ID, self::META, true );
-                if ( self::approval_problem( $post, $approval ) ) { continue; }
-                if ( class_exists( 'Lunara_Journal_Cadence' ) && Lunara_Journal_Cadence::blocks_delivery( $post->ID ) ) { continue; }
-                $cadence_release = class_exists( 'Lunara_Journal_Cadence' ) && Lunara_Journal_Cadence::is_cadence_post( $post->ID ) && ! Lunara_Journal_Cadence::hold_is_on();
-                if ( ! empty( $approval['publish_at'] ) ) {
-                    if ( $approval['publish_at'] > time() ) { continue; }
-                } elseif ( (int) $now->format( 'G' ) < 10 ) {
-                    continue;
-                } elseif ( $cadence_release ) {
-                    if ( self::published_today_count( $now ) >= self::daily_cap() || ! self::spacing_met( $now ) ) { continue; }
-                } elseif ( self::has_published_today( $now ) ) {
-                    continue;
-                }
-                $result = self::deliver( $post->ID );
-                update_option( 'lunara_journal_delivery_result', array( 'at' => gmdate( 'c' ), 'id' => $post->ID, 'published' => ! is_wp_error( $result ), 'message' => is_wp_error( $result ) ? $result->get_error_message() : 'Publication confirmed by WordPress.' ), false );
-                if ( ! is_wp_error( $result ) ) { break; }
+            if ( self::deliver_first( $posts, $now, true ) ) { return; }
+            if ( class_exists( 'Lunara_Journal_Autopublish' ) ) {
+                $automatic = Lunara_Journal_Autopublish::run( $now );
+                if ( is_array( $automatic ) && ! empty( $automatic['published'] ) ) { return; }
             }
+            self::deliver_first( $posts, $now, false );
         } );
+    }
+
+    /**
+     * Deliver the first approved item of one kind that may go out now.
+     *
+     * @param array             $posts Approved posts, timed ones first.
+     * @param DateTimeImmutable $now   Worker clock.
+     * @param bool              $timed True for items with a set time, false for the reserve and the cadence.
+     * @return bool Whether an entry was published.
+     */
+    private static function deliver_first( array $posts, DateTimeImmutable $now, $timed ) {
+        foreach ( $posts as $post ) {
+            $approval = get_post_meta( $post->ID, self::META, true );
+            if ( self::approval_problem( $post, $approval ) ) { continue; }
+            if ( class_exists( 'Lunara_Journal_Cadence' ) && Lunara_Journal_Cadence::blocks_delivery( $post->ID ) ) { continue; }
+            if ( ! empty( $approval['publish_at'] ) !== (bool) $timed ) { continue; }
+            $cadence_release = class_exists( 'Lunara_Journal_Cadence' ) && Lunara_Journal_Cadence::is_cadence_post( $post->ID ) && ! Lunara_Journal_Cadence::hold_is_on();
+            if ( $timed ) {
+                if ( $approval['publish_at'] > time() ) { continue; }
+            } elseif ( (int) $now->format( 'G' ) < 10 ) {
+                continue;
+            } elseif ( $cadence_release ) {
+                if ( self::published_today_count( $now ) >= self::daily_cap() || ! self::spacing_met( $now ) ) { continue; }
+            } elseif ( self::has_published_today( $now ) ) {
+                continue;
+            }
+            $result = self::deliver( $post->ID );
+            update_option( 'lunara_journal_delivery_result', array( 'at' => gmdate( 'c' ), 'id' => $post->ID, 'published' => ! is_wp_error( $result ), 'message' => is_wp_error( $result ) ? $result->get_error_message() : 'Publication confirmed by WordPress.' ), false );
+            if ( ! is_wp_error( $result ) ) { return true; }
+        }
+        return false;
     }
 
     private static function has_published_today( DateTimeImmutable $now ) {

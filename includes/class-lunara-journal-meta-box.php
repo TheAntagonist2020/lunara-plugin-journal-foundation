@@ -5,6 +5,11 @@
  * The box is drawn from the Lunara_Journal_Fields schema. It is private admin
  * UI. It saves only when its own form was posted, because the bridge, the
  * Journal Desk and the delivery worker also save Journal entries, with no form.
+ *
+ * The form also carries a digest of what each control showed. A control that
+ * comes back as it was drawn is left alone. So a save cannot undo a value that
+ * the server changed after the page loaded, such as the workflow status that
+ * a publish sets, and an Update with no edit rewrites nothing.
  */
 if ( ! defined( 'ABSPATH' ) ) {
     exit;
@@ -20,6 +25,8 @@ final class Lunara_Journal_Meta_Box {
     const FIELD_KEY         = 'lunara_journal_fields';
     const SOURCES_MARKER    = '_sources_present';
     const SECTION_SHOWN     = '_primary_section_shown';
+    const SHOWN_KEY         = '_shown';
+    const SOURCES_SHOWN     = '_sources_shown';
     const ASSET_HANDLE      = 'lunara-journal-meta-box';
 
     public static function bootstrap() {
@@ -156,9 +163,15 @@ final class Lunara_Journal_Meta_Box {
             return;
         }
 
-        echo '<div class="lunara-jmb__field lunara-jmb__field--' . esc_attr( $field['type'] ) . '">';
+        // A stored list is drawn one entry per line, whatever the field type,
+        // so an entry that holds a comma stays one entry.
+        $is_list = is_array( $stored ) && in_array( $field['type'], array( 'text', 'textarea' ), true );
+        $class   = $is_list ? 'textarea' : $field['type'];
+
+        echo '<div class="lunara-jmb__field lunara-jmb__field--' . esc_attr( $class ) . '">';
 
         if ( 'boolean' === $field['type'] ) {
+            self::render_shown( $name, self::truthy( $stored ) ? '1' : '0' );
             echo '<input type="hidden" name="' . esc_attr( $input ) . '" value="0" />';
             echo '<label class="lunara-jmb__check" for="' . esc_attr( $id ) . '">';
             echo '<input type="checkbox" id="' . esc_attr( $id ) . '" name="' . esc_attr( $input ) . '" value="1"' . ( self::truthy( $stored ) ? ' checked="checked"' : '' ) . ' /> ';
@@ -178,22 +191,32 @@ final class Lunara_Journal_Meta_Box {
             $value = is_scalar( $stored ) ? (string) $stored : '';
             if ( '' === $value && empty( $field['allow_null'] ) ) {
                 $value = (string) $field['default'];
+                // An entry that is live and has no stored status is published.
+                if ( 'journal_status' === $name && 'publish' === get_post_status( $post_id ) ) {
+                    $value = 'published';
+                }
             }
             $choices = $field['choices'];
             if ( '' !== $value && ! isset( $choices[ $value ] ) ) {
                 // Keep a stored value the list does not name, so a save cannot change it.
                 $choices[ $value ] = $value;
             }
+            self::render_shown( $name, $value );
             self::render_select( $id, $input, $choices, $value, ! empty( $field['allow_null'] ) );
-        } elseif ( 'textarea' === $field['type'] ) {
+        } elseif ( 'textarea' === $class ) {
+            $text = self::display_string( $stored, "\n" );
+            self::render_shown( $name, $text );
             printf(
                 '<textarea class="widefat" id="%1$s" name="%2$s" rows="%3$d"%4$s>%5$s</textarea>',
                 esc_attr( $id ),
                 esc_attr( $input ),
                 isset( $field['rows'] ) ? (int) $field['rows'] : 3,
-                isset( $field['maxlength'] ) ? ' maxlength="' . (int) $field['maxlength'] . '"' : '',
-                esc_textarea( self::display_string( $stored, "\n" ) )
+                isset( $field['maxlength'] ) && ! $is_list ? ' maxlength="' . (int) $field['maxlength'] . '"' : '',
+                esc_textarea( $text )
             );
+            if ( $is_list && 'text' === $field['type'] ) {
+                echo '<p class="description">One per line.</p>';
+            }
         } else {
             // Plain text inputs on purpose. A url or number input makes the
             // browser refuse the whole post form when a stored value does not
@@ -204,17 +227,33 @@ final class Lunara_Journal_Meta_Box {
             $attributes .= isset( $modes[ $field['type'] ] ) ? ' inputmode="' . $modes[ $field['type'] ] . '"' : '';
             $attributes .= 'datetime' === $field['type'] ? ' placeholder="YYYY-MM-DD HH:MM:SS"' : '';
             $attributes .= 'number' === $field['type'] && isset( $field['min'], $field['max'] ) ? ' placeholder="' . (int) $field['min'] . ' to ' . (int) $field['max'] . '"' : '';
+            $text        = self::one_line( self::display_string( $stored, ', ' ) );
+            self::render_shown( $name, $text );
             printf(
                 '<input type="text" class="widefat" id="%1$s" name="%2$s" value="%3$s"%4$s />',
                 esc_attr( $id ),
                 esc_attr( $input ),
-                esc_attr( self::display_string( $stored, ', ' ) ),
+                self::exact_attr( $text ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in exact_attr().
                 $attributes // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from integers and fixed text above.
             );
         }
 
         self::render_instructions( $field );
         echo '</div>';
+    }
+
+    /**
+     * Print the digest of what one control shows.
+     *
+     * @param string $name Field name.
+     * @param string $text The value the browser posts back when nobody edits the control.
+     */
+    private static function render_shown( $name, $text ) {
+        printf(
+            '<input type="hidden" name="%1$s" value="%2$s" />',
+            esc_attr( self::FIELD_KEY . '[' . self::SHOWN_KEY . '][' . $name . ']' ),
+            esc_attr( self::digest( $text ) )
+        );
     }
 
     private static function render_readonly( array $field, $stored ) {
@@ -264,6 +303,7 @@ final class Lunara_Journal_Meta_Box {
 
         echo '<div class="lunara-jmb__field lunara-jmb__field--sources" data-lunara-jmb-sources data-max-rows="' . (int) $limit . '">';
         echo '<input type="hidden" name="' . esc_attr( self::FIELD_KEY . '[' . self::SOURCES_MARKER . ']' ) . '" value="1" />';
+        echo '<input type="hidden" name="' . esc_attr( self::FIELD_KEY . '[' . self::SOURCES_SHOWN . ']' ) . '" value="' . esc_attr( self::rows_digest( array_map( array( __CLASS__, 'shown_source_row' ), array_values( $rows ) ) ) ) . '" />';
         self::render_instructions( $field );
         echo '<div class="lunara-jmb__source-rows" data-lunara-jmb-source-rows>';
         foreach ( array_values( $rows ) as $index => $row ) {
@@ -289,17 +329,15 @@ final class Lunara_Journal_Meta_Box {
         echo '<fieldset class="lunara-jmb__source" data-lunara-jmb-source>';
         echo '<legend>Source <span data-lunara-jmb-source-number>' . esc_html( $number ) . '</span></legend>';
         echo '<div class="lunara-jmb__source-grid">';
+        $row = self::shown_source_row( $row );
         foreach ( Lunara_Journal_Fields::source_sub_fields() as $sub_name => $sub_field ) {
-            $value = isset( $row[ $sub_name ] ) && is_scalar( $row[ $sub_name ] ) ? (string) $row[ $sub_name ] : '';
+            $value = $row[ $sub_name ];
             $id    = $id_base . $sub_name;
             $input = $base . '[' . $sub_name . ']';
             echo '<div class="lunara-jmb__source-field lunara-jmb__source-field--' . esc_attr( $sub_name ) . '">';
             echo '<label class="lunara-jmb__label" for="' . esc_attr( $id ) . '">' . esc_html( $sub_field['label'] ) . '</label>';
             if ( 'select' === $sub_field['type'] ) {
                 $choices = $sub_field['choices'];
-                if ( '' === $value ) {
-                    $value = (string) $sub_field['default'];
-                }
                 if ( ! isset( $choices[ $value ] ) ) {
                     $choices[ $value ] = $value;
                 }
@@ -311,7 +349,7 @@ final class Lunara_Journal_Meta_Box {
                     '<input type="text" class="widefat" id="%1$s" name="%2$s" value="%3$s"%4$s />',
                     esc_attr( $id ),
                     esc_attr( $input ),
-                    esc_attr( $value ),
+                    self::exact_attr( $value ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in exact_attr().
                     'datetime' === $sub_field['type'] ? ' placeholder="YYYY-MM-DD HH:MM:SS"' : ( 'url' === $sub_field['type'] ? ' inputmode="url"' : '' )
                 );
             }
@@ -371,18 +409,40 @@ final class Lunara_Journal_Meta_Box {
             if ( ! array_key_exists( $name, $submitted ) ) {
                 continue;
             }
-            self::save_field( $post_id, $name, $field, $submitted[ $name ] );
+            $shown = isset( $submitted[ self::SHOWN_KEY ] ) && is_array( $submitted[ self::SHOWN_KEY ] ) && isset( $submitted[ self::SHOWN_KEY ][ $name ] ) && is_string( $submitted[ self::SHOWN_KEY ][ $name ] )
+                ? $submitted[ self::SHOWN_KEY ][ $name ]
+                : '';
+            self::save_field( $post_id, $name, $field, $submitted[ $name ], $shown );
         }
 
         self::save_section( $post_id, $submitted );
     }
 
-    private static function save_field( $post_id, $name, array $field, $raw ) {
+    /**
+     * Save one posted control.
+     *
+     * @param int    $post_id Post ID.
+     * @param string $name    Field name.
+     * @param array  $field   Field definition.
+     * @param mixed  $raw     Posted, unslashed value.
+     * @param string $shown   Digest of what the control showed, or '' when the form sent none.
+     */
+    private static function save_field( $post_id, $name, array $field, $raw, $shown = '' ) {
         if ( is_array( $raw ) || is_object( $raw ) ) {
             return;
         }
-        $raw    = (string) $raw;
+        // A browser posts every line break as CR LF. Store one kind only.
+        $raw    = self::newlines( (string) $raw );
         $stored = Lunara_Journal_Fields::get( $post_id, $name );
+
+        // The control came back as it was drawn, so nobody edited it. Leave
+        // the stored value alone, also when the server changed it after the
+        // page loaded. A field that was never stored goes on, so a select
+        // still gets its default on the first save.
+        $has_value = is_array( $stored ) || ( is_scalar( $stored ) && '' !== (string) $stored );
+        if ( '' !== $shown && $has_value && hash_equals( $shown, self::digest( $raw ) ) ) {
+            return;
+        }
 
         if ( 'boolean' === $field['type'] ) {
             $value = self::truthy( $raw ) ? 1 : 0;
@@ -392,11 +452,10 @@ final class Lunara_Journal_Meta_Box {
             return;
         }
 
-        // A field that already holds a list keeps holding a list.
+        // A field that already holds a list keeps holding a list, one entry per line.
         if ( is_array( $stored ) && in_array( $field['type'], array( 'text', 'textarea' ), true ) ) {
-            $parts = 'textarea' === $field['type'] ? preg_split( '/\R/', $raw ) : explode( ',', $raw );
-            $list  = array();
-            foreach ( is_array( $parts ) ? $parts : array() as $part ) {
+            $list = array();
+            foreach ( explode( "\n", $raw ) as $part ) {
                 $part = sanitize_text_field( $part );
                 if ( '' !== $part ) {
                     $list[] = $part;
@@ -481,6 +540,25 @@ final class Lunara_Journal_Meta_Box {
         $posted = isset( $submitted[ Lunara_Journal_Fields::SOURCES ] ) && is_array( $submitted[ Lunara_Journal_Fields::SOURCES ] )
             ? array_values( $submitted[ Lunara_Journal_Fields::SOURCES ] )
             : array();
+        // Text as typed, with one kind of line break, and only the seven sub-fields.
+        $typed = array();
+        foreach ( $posted as $row ) {
+            if ( ! is_array( $row ) ) {
+                continue;
+            }
+            $clean = array();
+            foreach ( array_keys( Lunara_Journal_Fields::source_sub_fields() ) as $sub_name ) {
+                $clean[ $sub_name ] = isset( $row[ $sub_name ] ) && is_scalar( $row[ $sub_name ] ) ? self::newlines( (string) $row[ $sub_name ] ) : '';
+            }
+            $typed[] = $clean;
+        }
+        // The rows came back as they were drawn. Leave the stored rows alone, in whatever shape they are.
+        $shown = isset( $submitted[ self::SOURCES_SHOWN ] ) && is_string( $submitted[ self::SOURCES_SHOWN ] ) ? $submitted[ self::SOURCES_SHOWN ] : '';
+        if ( '' !== $shown && hash_equals( $shown, self::rows_digest( $typed ) ) ) {
+            return;
+        }
+        $posted = $typed;
+
         $stored = Lunara_Journal_Fields::get( $post_id, Lunara_Journal_Fields::SOURCES );
         $limit  = max( Lunara_Journal_Fields::MAX_SOURCE_ROWS, count( $stored ) );
 
@@ -516,7 +594,7 @@ final class Lunara_Journal_Meta_Box {
      * Sections box decides and the meta follows it.
      */
     private static function save_section( $post_id, array $submitted ) {
-        $name     = 'journal_primary_section';
+        $name     = Lunara_Journal_Fields::PRIMARY_SECTION;
         $taxonomy = Lunara_Journal_Fields::TAX_SECTION;
         if ( ! array_key_exists( $name, $submitted ) || ! is_scalar( $submitted[ $name ] ) || ! taxonomy_exists( $taxonomy ) ) {
             return;
@@ -582,6 +660,55 @@ final class Lunara_Journal_Meta_Box {
             }
         }
         return $choices;
+    }
+
+    /**
+     * One source row as its controls show it: every sub-field as text, the
+     * reliability select on a choice, one-line inputs with no line break.
+     *
+     * @param array $row Stored row.
+     * @return array<string,string>
+     */
+    private static function shown_source_row( array $row ) {
+        $shown = array();
+        foreach ( Lunara_Journal_Fields::source_sub_fields() as $sub_name => $sub_field ) {
+            $value = isset( $row[ $sub_name ] ) && is_scalar( $row[ $sub_name ] ) ? self::newlines( (string) $row[ $sub_name ] ) : '';
+            if ( 'select' === $sub_field['type'] && '' === $value ) {
+                $value = (string) $sub_field['default'];
+            } elseif ( 'textarea' !== $sub_field['type'] && 'select' !== $sub_field['type'] ) {
+                $value = self::one_line( $value );
+            }
+            $shown[ $sub_name ] = $value;
+        }
+        return $shown;
+    }
+
+    /** One kind of line break. A browser posts CR LF for each one. */
+    private static function newlines( $text ) {
+        return str_replace( array( "\r\n", "\r" ), "\n", (string) $text );
+    }
+
+    /** A one-line input drops every line break. */
+    private static function one_line( $text ) {
+        return str_replace( "\n", '', self::newlines( $text ) );
+    }
+
+    /** Short digest of the text a control shows or posts. It is a change check, not a secret. */
+    private static function digest( $text ) {
+        return md5( self::newlines( $text ) );
+    }
+
+    private static function rows_digest( array $rows ) {
+        return md5( (string) wp_json_encode( array_values( $rows ) ) );
+    }
+
+    /**
+     * Escape text for an attribute so the browser hands back the stored
+     * string. esc_attr() leaves an existing entity alone, so a stored "&amp;"
+     * would come back as "&". esc_textarea() encodes every "&" and both quotes.
+     */
+    private static function exact_attr( $text ) {
+        return esc_textarea( (string) $text );
     }
 
     /** Join a stored value for display. Lists are joined, never printed as "Array". */

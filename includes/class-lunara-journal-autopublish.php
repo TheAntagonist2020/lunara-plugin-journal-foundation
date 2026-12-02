@@ -12,6 +12,10 @@
  * A draft at or below the floor ID is never eligible, so no draft that
  * existed before the lane was set up can go out. Every decision that changes
  * state is written to a bounded log.
+ *
+ * A person always comes first. The lane leaves a draft alone when a person
+ * approved or scheduled it, when it was saved after Dispatch checked it, when
+ * it is open in the editor, and for good once it has been public.
  */
 if ( ! defined( 'ABSPATH' ) ) {
     exit;
@@ -36,11 +40,19 @@ final class Lunara_Journal_Autopublish {
     const WINDOW_END      = 22;
     const FRESHNESS_HOURS = 36;
 
-    const META_GATE     = '_lunara_dispatch_publish_gate';
-    const META_RUN_ID   = '_lunara_dispatch_run_id';
-    const META_ATTEMPT  = '_lunara_journal_autopublish_attempt';
-    const META_DETACHED = '_lunara_journal_autopublish_detached_image';
-    const META_GUARD    = '_lunara_publish_guard_reason';
+    /** Minutes Dispatch may still save its own draft after the gate check. */
+    const EDIT_GRACE_MINUTES = 5;
+
+    /** An editor lock younger than this means a person has the draft open. */
+    const EDIT_LOCK_SECONDS = 900;
+
+    const META_GATE      = '_lunara_dispatch_publish_gate';
+    const META_RUN_ID    = '_lunara_dispatch_run_id';
+    const META_ATTEMPT   = '_lunara_journal_autopublish_attempt';
+    const META_DETACHED  = '_lunara_journal_autopublish_detached_image';
+    const META_GUARD     = '_lunara_publish_guard_reason';
+    const META_WITHDRAWN = '_lunara_journal_autopublish_withdrawn';
+    const META_PUBLISHED = '_lunara_journal_published_at_gmt';
 
     const ACTOR  = 'Lunara Film Journal Autopublisher';
     const CLIENT = 'Journal Foundation delivery worker';
@@ -51,10 +63,15 @@ final class Lunara_Journal_Autopublish {
     const ACTION_SAVE  = 'lunara_journal_autopublish_save';
     const ACTION_FLOOR = 'lunara_journal_autopublish_floor';
 
+    /** @var array<int,bool> Entries that went public in this request. */
+    private static $published_now = array();
+
     public static function bootstrap() {
         add_action( 'rest_api_init', array( __CLASS__, 'register_routes' ) );
         add_action( 'init', array( __CLASS__, 'ensure_runtime' ), 20 );
         add_action( 'transition_post_status', array( __CLASS__, 'mark_published' ), 10, 3 );
+        // The editor box saves at priority 10. The publish state is set again after it.
+        add_action( 'save_post_journal', array( __CLASS__, 'reassert_published' ), 20, 1 );
         add_action( 'admin_post_' . self::ACTION_SAVE, array( __CLASS__, 'admin_save' ) );
         add_action( 'admin_post_' . self::ACTION_FLOOR, array( __CLASS__, 'admin_move_floor' ) );
     }
@@ -133,7 +150,7 @@ final class Lunara_Journal_Autopublish {
     /**
      * The limits and the freshness rule. Each one has a filter.
      *
-     * @return array{daily_cap:int,spacing_minutes:int,window_start:int,window_end:int,freshness_hours:int}
+     * @return array{daily_cap:int,spacing_minutes:int,window_start:int,window_end:int,freshness_hours:int,edit_grace_minutes:int}
      */
     public static function policy() {
         $start = (int) apply_filters( 'lunara_journal_autopublish_window_start', self::WINDOW_START );
@@ -143,11 +160,12 @@ final class Lunara_Journal_Autopublish {
             $end   = self::WINDOW_END;
         }
         return array(
-            'daily_cap'       => Lunara_Journal_Publishing::daily_cap(),
-            'spacing_minutes' => (int) ( Lunara_Journal_Publishing::spacing_seconds() / 60 ),
-            'window_start'    => $start,
-            'window_end'      => $end,
-            'freshness_hours' => max( 1, min( 168, (int) apply_filters( 'lunara_journal_autopublish_freshness_hours', self::FRESHNESS_HOURS ) ) ),
+            'daily_cap'          => Lunara_Journal_Publishing::daily_cap(),
+            'spacing_minutes'    => (int) ( Lunara_Journal_Publishing::spacing_seconds() / 60 ),
+            'window_start'       => $start,
+            'window_end'         => $end,
+            'freshness_hours'    => max( 1, min( 168, (int) apply_filters( 'lunara_journal_autopublish_freshness_hours', self::FRESHNESS_HOURS ) ) ),
+            'edit_grace_minutes' => max( 0, min( 120, (int) apply_filters( 'lunara_journal_autopublish_edit_grace_minutes', self::EDIT_GRACE_MINUTES ) ) ),
         );
     }
 
@@ -203,6 +221,40 @@ final class Lunara_Journal_Autopublish {
         }
         if ( self::truthy( Lunara_Journal_Fields::get( $id, 'journal_bridge_locked' ) ) ) {
             $reasons[] = 'locked';
+        }
+
+        // An entry that was public once is never published again by the lane.
+        // A person pulled it back, and only a person may put it out again.
+        $published_at = get_post_meta( $id, self::META_PUBLISHED, true );
+        if ( 'published' === $status || get_post_meta( $id, self::META_WITHDRAWN, true ) || ( is_scalar( $published_at ) && '' !== trim( (string) $published_at ) ) ) {
+            $reasons[] = 'published_before';
+        }
+
+        // A person approved or scheduled this draft in the Journal Desk. That
+        // delivery decides, also when the approval now needs attention.
+        $approval = get_post_meta( $id, Lunara_Journal_Publishing::META, true );
+        if ( is_array( $approval ) && ! empty( $approval['approved_by'] ) ) {
+            $reasons[] = 'human_delivery_pending';
+        }
+
+        // The gate verdict is about the text Dispatch filed. A later save
+        // means a person or the bridge changed it, so the verdict is void.
+        if ( is_array( $gate ) ) {
+            $checked = Lunara_Journal_Publishing::gmt_timestamp( isset( $gate['checked_at'] ) ? $gate['checked_at'] : '' );
+            $checked = $checked ? $checked : self::draft_timestamp( $post );
+            $saved   = max( Lunara_Journal_Publishing::gmt_timestamp( isset( $post->post_modified_gmt ) ? $post->post_modified_gmt : '' ), self::bridge_update_timestamp( $id ) );
+            $grace   = 60 * ( isset( $policy['edit_grace_minutes'] ) ? (int) $policy['edit_grace_minutes'] : self::EDIT_GRACE_MINUTES );
+            if ( $checked && $saved - $checked > $grace ) {
+                $reasons[] = 'edited_after_gate';
+            }
+        }
+
+        // WordPress renews the editor lock while the edit screen is open.
+        // The stored value is "time:user".
+        $lock = get_post_meta( $id, '_edit_lock', true );
+        $lock = is_scalar( $lock ) ? (int) $lock : 0;
+        if ( $lock && $now->getTimestamp() - $lock < self::EDIT_LOCK_SECONDS ) {
+            $reasons[] = 'being_edited';
         }
 
         $generated = self::draft_timestamp( $post );
@@ -383,6 +435,28 @@ final class Lunara_Journal_Autopublish {
             }
         }
         return 0;
+    }
+
+    /**
+     * When the bridge last revised the draft, as Unix time. 0 when it never did.
+     * A revision of fields alone does not move the post's modified time.
+     */
+    private static function bridge_update_timestamp( $post_id ) {
+        if ( 'update' !== (string) Lunara_Journal_Fields::get( $post_id, 'journal_last_bridge_action' ) ) {
+            return 0;
+        }
+        $value = Lunara_Journal_Fields::get( $post_id, 'journal_last_bridge_updated_at' );
+        $value = is_scalar( $value ) ? trim( (string) $value ) : '';
+        if ( '' === $value || 0 === strpos( $value, '0000-00-00' ) ) {
+            return 0;
+        }
+        // The bridge stores this time in site time.
+        try {
+            $date = new DateTimeImmutable( $value, wp_timezone() );
+        } catch ( Exception $error ) {
+            return 0;
+        }
+        return max( 0, $date->getTimestamp() );
     }
 
     /** The first moment the limits allow a publication, as Unix time. */
@@ -611,18 +685,52 @@ final class Lunara_Journal_Autopublish {
     /**
      * Any publish of a Journal entry, by any path, sets the workflow status.
      * Before this, an entry published from the editor kept its review status.
+     *
+     * An entry that leaves the published state is marked as withdrawn. The
+     * lane reads that mark and never publishes the entry again.
      */
     public static function mark_published( $new_status, $old_status, $post ) {
-        if ( 'publish' !== $new_status || 'publish' === $old_status || ! is_object( $post ) || 'journal' !== $post->post_type ) {
+        if ( ! is_object( $post ) || 'journal' !== $post->post_type || $new_status === $old_status ) {
             return;
         }
-        if ( 'published' !== (string) Lunara_Journal_Fields::get( $post->ID, 'journal_status' ) ) {
-            Lunara_Journal_Fields::set( $post->ID, 'journal_status', 'published' );
+        $post_id = (int) $post->ID;
+        if ( 'publish' === $old_status ) {
+            update_post_meta( $post_id, self::META_WITHDRAWN, array( 'at' => gmdate( 'c' ), 'to' => self::code( $new_status ) ) );
+            unset( self::$published_now[ $post_id ] );
+            delete_transient( self::PULSE_TRANSIENT );
+            return;
         }
-        if ( self::truthy( Lunara_Journal_Fields::get( $post->ID, 'journal_ready_for_review' ) ) ) {
-            Lunara_Journal_Fields::set( $post->ID, 'journal_ready_for_review', 0 );
+        if ( 'publish' !== $new_status ) {
+            return;
         }
+        self::$published_now[ $post_id ] = true;
+        self::write_published_state( $post_id );
         delete_transient( self::PULSE_TRANSIENT );
+    }
+
+    /**
+     * WordPress fires the status change before save_post. The editor box then
+     * saves the form, which may still carry the status the draft had when
+     * the page loaded. This runs after the box, so the publish wins.
+     */
+    public static function reassert_published( $post_id ) {
+        $post_id = (int) $post_id;
+        if ( empty( self::$published_now[ $post_id ] ) ) {
+            return;
+        }
+        unset( self::$published_now[ $post_id ] );
+        if ( 'publish' === get_post_status( $post_id ) ) {
+            self::write_published_state( $post_id );
+        }
+    }
+
+    private static function write_published_state( $post_id ) {
+        if ( 'published' !== (string) Lunara_Journal_Fields::get( $post_id, 'journal_status' ) ) {
+            Lunara_Journal_Fields::set( $post_id, 'journal_status', 'published' );
+        }
+        if ( self::truthy( Lunara_Journal_Fields::get( $post_id, 'journal_ready_for_review' ) ) ) {
+            Lunara_Journal_Fields::set( $post_id, 'journal_ready_for_review', 0 );
+        }
     }
 
     /* ------------------------------------------------------------------ */
@@ -814,6 +922,10 @@ final class Lunara_Journal_Autopublish {
             'status_rejected'                 => 'it was rejected',
             'status_held'                     => 'it is on hold',
             'locked'                          => 'it is locked',
+            'published_before'                => 'it was public before and a person pulled it back, so only a person may publish it again',
+            'human_delivery_pending'          => 'a person approved or scheduled it in the Journal Desk, so that delivery decides',
+            'edited_after_gate'               => 'it was edited after Dispatch checked it, so a person must publish it',
+            'being_edited'                    => 'it is open in the editor',
             'stale'                           => 'it is older than the freshness limit',
             'generated_time_unknown'          => 'its generation time is unknown',
             'copy_needs_cleanup'              => 'the copy still holds model working notes',

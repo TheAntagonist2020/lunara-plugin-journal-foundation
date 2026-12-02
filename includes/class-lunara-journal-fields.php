@@ -15,9 +15,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class Lunara_Journal_Fields {
-    const POST_TYPE   = 'journal';
-    const SOURCES     = 'journal_source_items';
-    const TAX_SECTION = 'journal_section';
+    const POST_TYPE       = 'journal';
+    const SOURCES         = 'journal_source_items';
+    const TAX_SECTION     = 'journal_section';
+    const PRIMARY_SECTION = 'journal_primary_section';
 
     /** The editor offers this many source rows. */
     const MAX_SOURCE_ROWS = 6;
@@ -72,7 +73,7 @@ final class Lunara_Journal_Fields {
                 'instructions' => 'One to two sentence reader-facing summary. This should not repeat the headline.',
                 'rows'         => 3,
             ),
-            'journal_primary_section' => array(
+            self::PRIMARY_SECTION => array(
                 'label'        => 'Primary Journal Section',
                 'type'         => 'taxonomy',
                 'tab'          => 'editorial',
@@ -461,7 +462,8 @@ final class Lunara_Journal_Fields {
      * Write one field to post meta.
      *
      * Like update_post_meta(), this expects slashed data. Source items are
-     * written as one array, then the old per-row meta is removed.
+     * written as one array, then the old per-row meta is removed. The primary
+     * section also sets the Journal Section term, so the two cannot disagree.
      *
      * @param int    $post_id Post ID.
      * @param string $name    Field name.
@@ -480,10 +482,62 @@ final class Lunara_Journal_Fields {
                 return false;
             }
             $result = update_post_meta( $post_id, self::SOURCES, self::normalize_source_rows( $value ) );
-            self::delete_legacy_source_rows( $post_id );
+            // The old rows are the only copy until the array is stored. Read
+            // the parent key back, and remove them only when it holds the array.
+            if ( is_array( get_post_meta( $post_id, self::SOURCES, true ) ) ) {
+                self::delete_legacy_source_rows( $post_id );
+            }
             return $result;
         }
+        if ( self::PRIMARY_SECTION === $name && ! self::sync_section_term( $post_id, $value ) ) {
+            return false;
+        }
         return update_post_meta( $post_id, $name, $value );
+    }
+
+    /**
+     * Whether a value names an existing Journal Section term by its ID.
+     *
+     * @param mixed $value Candidate term ID.
+     * @return bool
+     */
+    public static function is_section_term( $value ) {
+        if ( ! is_scalar( $value ) || 1 !== preg_match( '/^[1-9]\d*$/', trim( (string) $value ) ) ) {
+            return false;
+        }
+        return taxonomy_exists( self::TAX_SECTION ) && (bool) term_exists( (int) $value, self::TAX_SECTION );
+    }
+
+    /**
+     * Make the Journal Section term follow a new primary section.
+     *
+     * An empty value clears the meta and leaves the terms alone. A value that
+     * is not a Journal Section term is refused. An entry that already has the
+     * section keeps its other sections. Otherwise the entry gets this one
+     * section, as the editor select does.
+     *
+     * @param int   $post_id Post ID.
+     * @param mixed $value   Term ID, or an empty value.
+     * @return bool False when the meta must not be written.
+     */
+    private static function sync_section_term( $post_id, $value ) {
+        $text = null === $value ? '' : ( is_scalar( $value ) ? trim( (string) $value ) : null );
+        if ( '' === $text || '0' === $text ) {
+            return true;
+        }
+        if ( ! self::is_section_term( $value ) ) {
+            return false;
+        }
+        $term_id  = (int) $value;
+        $assigned = wp_get_object_terms( $post_id, self::TAX_SECTION, array( 'fields' => 'ids' ) );
+        if ( is_array( $assigned ) ) {
+            foreach ( $assigned as $term ) {
+                if ( $term_id === (int) ( is_object( $term ) && isset( $term->term_id ) ? $term->term_id : $term ) ) {
+                    return true;
+                }
+            }
+        }
+        return ! is_wp_error( wp_set_object_terms( $post_id, array( $term_id ), self::TAX_SECTION, false ) );
     }
 
     /**
