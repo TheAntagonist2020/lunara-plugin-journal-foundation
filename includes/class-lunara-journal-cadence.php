@@ -6,7 +6,10 @@
  * the publication hold. The hold is on unless `lunara_journal_cadence_hold` is
  * stored as "0". Turning the hold off does not publish anything. An editor
  * still approves each draft in the Journal Desk. While the hold is on, even
- * an approval on a cadence draft is ignored.
+ * an approval on a cadence draft is ignored. With the hold off, the delivery
+ * worker sends out one approved cadence draft per tick. It waits 180 minutes
+ * after the newest published entry and stops at the daily cap. Both limits
+ * count every published Journal entry, whatever path published it.
  *
  * Voice sign-off is still open. The local composer in Dispatch is a scaffold
  * next to Lunara_Dispatch_Voice, not Dalton's finished writing.
@@ -136,6 +139,6 @@ final class Lunara_Journal_Cadence {
 	 * What flips a cadence draft live, after the voice is signed off.
 	 */
 	public static function release_note() {
-		return 'Cadence drafts stay unpublished while lunara_journal_cadence_hold is on, which is the default. After the voice is signed off, set that option to 0. An editor then approves each draft in the Journal Desk delivery controls. This cadence never publishes a post by itself.';
+		return 'Cadence drafts stay unpublished while lunara_journal_cadence_hold is on, which is the default. After the voice is signed off, set that option to 0. An editor then approves each draft in the Journal Desk delivery controls. The delivery worker sends out one approved draft per tick, at least 180 minutes after the newest published entry, and stops at the shared daily cap. This cadence never publishes a post by itself.';
 	}
 }

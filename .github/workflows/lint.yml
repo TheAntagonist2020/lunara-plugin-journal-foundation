@@ -112,6 +112,10 @@ jobs:
       - name: Journal cadence runtime
         run: php tests/cadence-runtime.php
 
+      # Boots the plugin and drives the delivery tick with an injected clock.
+      - name: Automatic publication runtime
+        run: php tests/autopublish-runtime.php
+
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
