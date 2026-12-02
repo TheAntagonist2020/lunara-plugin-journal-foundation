@@ -1,6 +1,6 @@
 # LUNARA FILM Journal Foundation
 
-Version: 1.4.0
+Version: 1.6.0
 
 The Foundation owns the `journal` content model, its native editorial fields and editor box, the versioned WordPress Control Plane, draft-first scope-gated security, provenance, validation, and the Fast Journal Desk used by the private LUNARA GPT. It needs no other plugin to run.
 
@@ -24,6 +24,64 @@ Foundation could not be activated. Its header named ACF Pro as a required plugin
 A pending delivery approval covers one exact saved revision. Rewriting an entry's source list changes that revision, so the approval lapses and the entry needs approving again.
 
 Contracts: `tests/fields-native-runtime.php` boots the plugin with every field-plugin function replaced by a tripwire that throws. `tests/journal-meta-box-ui.test.cjs` covers the tabs and the source rows. `tests/release-contract.php` reads the plugin header the way WordPress does and requires that no plugin dependency is declared. CI now also runs `tests/cadence-runtime.php`.
+
+## Automatic publication lane (1.6.0)
+
+No Journal entry could publish without one click per post. 1.6.0 adds a lane that publishes Dispatch drafts by policy. It ships as a dry run. It publishes nothing until the owner switches it on.
+
+**The switch.** *Control Tower* in wp-admin shows the section **Automatic publication**. It needs `manage_options`. Each form has its own nonce.
+
+- **Mode** (`lunara_journal_autopublish_mode`): **Off** does nothing. **Dry run** is the default. It decides and logs, and publishes nothing. **On** publishes. A stored value that is none of the three counts as a dry run.
+- **Floor** (`lunara_journal_autopublish_floor_id`): a draft with this ID or a lower one is never eligible. The floor is set once, to the highest Journal ID that exists: on activation, on the first admin or cron load, on the first run, or when the mode is first saved. So no draft that existed before the lane was set up can go out. **Move the floor to now** sets it again. While the floor is unset, no draft is eligible.
+- **Author** (`lunara_journal_autopublish_author`): used when a draft has no author and that user can publish. Otherwise the author of the newest published entry that has one is used.
+- The same screen shows today's count against the cap, the minutes since the last publication, the next allowed time, a plain **Why nothing published** list, and the last 25 log rows. `GET /lunara/v1/journal/app/publishing` returns the same under `autopublish`.
+
+**When it runs.** `Lunara_Journal_Autopublish::run()` is the first step of the hourly delivery tick, inside the delivery lock. One tick handles at most one entry, whatever the lane.
+
+**A draft is eligible only when all of this holds.**
+
+- It is a `journal` post with status `draft`, and its ID is above the floor.
+- Dispatch filed it: `_lunara_dispatch_run_id` is present.
+- `_lunara_dispatch_publish_gate` is an array and its `passed` is exactly `true`. A failed gate is logged with the names of the checks that failed.
+- It is not a source packet: no `_lunara_dispatch_source_packet`, provider not `source_packet`, no `<!-- lunara-source-packet -->` marker and no editorial brief line in the body.
+- It is not a cadence or local-composer draft.
+- It is not quarantined, not rejected, not on hold and not locked.
+- Dispatch generated it within the last 36 hours. The time is `_lunara_journal_generated_at_gmt`, then `post_date_gmt`, then `post_modified_gmt`. A draft with no readable time does not publish.
+- The validator reports no error. A validator warning about the copy blocks. A warning about the image does not.
+- The copy does not open with model working notes.
+- An earlier attempt that did not publish is not repeated until a person edits the draft.
+
+**Limits. Each one counts every published Journal entry, whatever path published it.**
+
+| Limit | Default | Filter |
+| --- | --- | --- |
+| Entries per site-local day | 3, kept between 1 and 6 | `lunara_journal_autopublish_daily_cap` |
+| Minutes since the newest published entry | 180 | `lunara_journal_autopublish_spacing_minutes` |
+| Site-local hours | 08:00 to before 22:00 | `lunara_journal_autopublish_window_start`, `lunara_journal_autopublish_window_end` |
+| Draft age in hours | 36 | `lunara_journal_autopublish_freshness_hours` |
+
+**The image rule.** The lane may publish an entry with no picture. It never publishes with a picture that a guard rejects. Before publishing it asks the plugin's image guard, then the theme's `lunara_featured_image_guard_reason()` when the theme provides it. A rejected picture is unlinked from the entry and stays in the media library. The log row records why, and `_lunara_journal_autopublish_detached_image` remembers which attachment it was.
+
+**The publish itself.** The lane calls `Lunara_Journal_Fast_Desk::publish_automatic()`. It shares the end of the manual route: state refusals, the validator, the status change, the readback and the published record. It does not read the Control Plane flag `chatgpt.may_publish` and it needs no per-request confirmation. That flag still governs the ChatGPT bridge route. The lane has its own switch, the mode.
+
+- Just before the publish it sets `_jetpack_dont_email_post_to_subs = 1` and `jetpack_publicize_feature_enabled = 0` again. The filter `lunara_journal_autopublish_announce` returns `true` to skip that.
+- On success the entry reads `journal_status = published`, `journal_ready_for_review` is cleared, and the bridge log gains a `publish` row. The actor is `Lunara Film Journal Autopublisher`. It is never written to `journal_human_reviewer`.
+- After the call the lane reads the post again. When it is not public, the row is `reverted`, with the reason from `_lunara_publish_guard_reason` when the theme left one. A reverted publish does not count toward the day.
+
+**The log.** `lunara_journal_delivery_log` holds the newest 200 rows and is not autoloaded. A row has the GMT time, the post ID, the title, the decision (`published`, `would-publish`, `skipped`, `reverted`, `failed`), reason codes, the mode, and the day counts. One row is written per decision that changes state. A tick writes at most one `skipped` row, for the draft closest to eligible, and does not repeat a skip that matches the newest row. A dry run counts what it would have published toward the cap and the spacing, so its log reads like a real day.
+
+**Also in 1.6.0.**
+
+- **One delivery per tick.** A cadence draft with the hold lifted used to go out three at a time. Now one goes out per tick, 180 minutes after the newest published entry, inside the shared daily cap. Two timed items due at once go out on two ticks. The hold keeps its meaning for cadence drafts.
+- **Final gate.** The publish routes and the reserve and schedule approvals refuse a rejected entry, an entry on hold, a quarantined draft and an unwritten source packet. Each answers 409 with a message that says what to do. A person may still publish a packet they rewrote.
+- **A turned-back publish says why.** `lunara_publish_readback_failed` now carries the theme guard's reason.
+- **Published means published.** Any publish of a Journal entry, including one from the editor, sets `journal_status` to `published` and clears the ready flag. Entries published earlier keep the value they have. Nothing is migrated.
+- **Public pulse.** `GET /wp-json/lunara/v1/journal/pulse` needs no login. It is cached for 60 seconds and sent with `Cache-Control: public, max-age=60`. It holds only: `foundation_version`, `fields_native`, `acf_loaded`, `autopublish_mode`, `floor_id`, `cadence_hold`, `published_today`, `daily_cap`, `last_published_at`, `newest_draft_at`, `drafts_last_24h`, `eligible_now`, `next_allowed_at`, `last_decision` (a decision and reason codes), and `delivery_next_run_at`. Times are GMT ISO 8601, or empty. Other plugins add their part through the filter `lunara_journal_pulse`. Only the contracted `dispatch` part is kept, cut back to `version`, `enabled`, `last_run_at`, `last_run_status`, `last_error_code` and `drafts_today`. No title, name, link or message leaves the route.
+- **The worker stays on the clock.** `lunara_journal_delivery_tick` (hourly) is scheduled on activation. When it is missing it comes back the next time the plugin loads in the admin or in cron. A front-end request still schedules it only after a delivery was approved.
+
+**Cron hooks.** `lunara_journal_delivery_tick` hourly, the worker. `lunara_journal_delivery_due`, one single event per timed item. `lunara_journal_cadence_tick` every four hours (`lunara_every_4_hours`), asks Dispatch to file cadence drafts. `lunara_journal_notion_sync` and `lunara_journal_automation_send_event`, unchanged. `lunara_journal_dispatch_scan` stays unscheduled. Deactivation clears all of them.
+
+Contracts: `tests/autopublish-runtime.php` boots the plugin and drives the real tick with an injected clock. `tests/cadence-runtime.php` and `tests/publishing-runtime.php` cover one delivery per tick and the approval refusals.
 
 ## Dalton's voice, one story at a time (1.4.0)
 
@@ -67,7 +125,8 @@ Consolidated operations:
 - `POST /journal/desk/run-dispatch` — queue a manual Dispatch run asynchronously and return immediately.
 - `POST /dispatch/drafts/{id}/mark-ready` — mark a validated draft ready while preserving WordPress draft status.
 - `GET /dispatch/drafts/{id}/audit` — retrieve full provenance only when explicitly needed.
-- `POST /journal/desk/drafts/{id}/publish` — optional single-entry publish action. It is disabled by default, absent from the standard ChatGPT editor scope, and still requires validation plus explicit confirmation.
+- `POST /journal/desk/drafts/{id}/publish` — optional single-entry publish action. It is disabled by default, absent from the standard ChatGPT editor scope, and still requires validation plus explicit confirmation. It answers 409 for a rejected entry, an entry on hold, a quarantined draft or an unwritten source packet.
+- `GET /journal/pulse` — public, read-only status as numbers, times and codes. See the automatic publication lane above.
 
 ### Dispatch 3.2.5 Hub telemetry
 
@@ -159,7 +218,7 @@ The default ChatGPT Editorial Bridge key refuses:
 - published, scheduled, or trashed content
 - external Control Plane activation or rollback
 
-The dedicated publish route remains available only to an explicitly publish-scoped key or a WordPress user who can both edit the selected entry and publish posts. Control Plane publishing is off by default.
+The dedicated publish route remains available only to an explicitly publish-scoped key or a WordPress user who can both edit the selected entry and publish posts. Control Plane publishing is off by default. The automatic publication lane is separate: it has its own mode, ships as a dry run, and does not open this route.
 
 Authentication is header-only. Send access keys with `Authorization: Bearer <token>` (recommended for ChatGPT Actions) or the legacy `X-Lunara-Bridge-Token`; query-string tokens are rejected.
 

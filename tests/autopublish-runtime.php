@@ -592,8 +592,7 @@ lane_assert( 'publish' === status_of( 312 ) && 3 === (int) get_post( 312 )->post
 
 // An announcement is possible only through the filter.
 reset_site( 'on' );
-add_filter( 'lunara_journal_autopublish_announce', '__return_true_for_lane' );
-function __return_true_for_lane() { return true; }
+add_filter( 'lunara_journal_autopublish_announce', static function () { return true; } );
 dispatch_draft( 313, array( '_jetpack_dont_email_post_to_subs' => 0 ) );
 tick_at( '2026-12-01 09:00:00' );
 lane_assert( 'publish' === status_of( 313 ) && 0 === (int) get_post_meta( 313, '_jetpack_dont_email_post_to_subs', true ), 'With the announce filter on, the email switch must be left as stored.' );
@@ -976,7 +975,7 @@ lane_assert( 1 === count( $lane['log'] ) && 'skipped' === $lane['log'][0]['decis
 $why = implode( "\n", $lane['why'] );
 lane_assert( false !== strpos( $why, 'Mode is Dry run' ), 'The owner must be told the mode is a dry run.' );
 lane_assert( false !== strpos( $why, 'Last Dispatch run failed: ai_billing_error.' ), 'The owner must be told the last Dispatch error code.' );
-lane_assert( false !== strpos( $why, 'the Dispatch publish gate did not pass' ) && false !== strpos( $why, '#1001' ), 'The owner must be told which draft is closest and what blocks it.' );
+lane_assert( false !== strpos( $why, 'the Dispatch publish gate did not pass' ) && false !== strpos( $why, 'gate check failed: source age' ) && false !== strpos( $why, '#1001' ), 'The owner must be told which draft is closest and what blocks it.' );
 lane_assert( false !== strpos( $why, 'It is 23:10 site time. Publication is allowed from 08:00 to 22:00.' ), 'The owner must be told the publication hours when the clock is outside them.' );
 remove_all_filters( 'lunara_journal_pulse' );
 
@@ -985,7 +984,10 @@ update_option( 'lunara_journal_autopublish_floor_id', 77 );
 set_clock( '2026-12-01 09:00:00' );
 $empty = Lunara_Journal_Autopublish::status_payload( $GLOBALS['clock'] );
 $why   = implode( "\n", $empty['why'] );
-lane_assert( false !== strpos( $why, 'Dispatch has filed no draft above the floor (ID 77).' ) && false !== strpos( $why, 'Lunara Film Dispatch reports no status' ), 'With no draft above the floor and no Dispatch status, the owner must be told both.' );
+lane_assert( false !== strpos( $why, 'Dispatch has filed no eligible draft since the floor was set.' ) && false !== strpos( $why, 'No Dispatch draft is above the floor (ID 77).' ) && false !== strpos( $why, 'Lunara Film Dispatch reports no status' ), 'With no draft above the floor and no Dispatch status, the owner must be told both.' );
+Lunara_Journal_Autopublish::record( array( 'at' => '2026-11-30T20:15:00+00:00', 'post_id' => 70, 'title' => 'Earlier entry', 'decision' => 'published', 'reasons' => array(), 'mode' => 'on' ) );
+$since = implode( "\n", Lunara_Journal_Autopublish::status_payload( $GLOBALS['clock'] )['why'] );
+lane_assert( false !== strpos( $since, 'Dispatch has filed no eligible draft since 2026-11-30 14:15 site time.' ), 'The owner must be told since when no eligible draft arrived, in site time.' );
 published_entry( 1100, '2026-12-01 08:20:00' );
 $waiting = Lunara_Journal_Autopublish::status_payload( $GLOBALS['clock'] );
 lane_assert( 40 === $waiting['minutes_since_last'] && '2026-12-01T17:20:00+00:00' === $waiting['next_allowed_at'], 'The payload must give the minutes since the last publication and the next allowed time.' );

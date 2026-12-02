@@ -766,13 +766,22 @@ final class Lunara_Journal_Autopublish {
         }
 
         $candidate = $state['candidate'];
+        if ( null === $candidate || $candidate['reasons'] ) {
+            $since = 0;
+            foreach ( self::log_rows() as $row ) {
+                if ( 'published' === $row['decision'] || 'would-publish' === $row['decision'] ) {
+                    $since = max( $since, Lunara_Journal_Publishing::gmt_timestamp( $row['at'] ) );
+                }
+            }
+            $why[] = 'Dispatch has filed no eligible draft since ' . ( $since ? self::local_time( $since, $now ) . ' site time' : 'the floor was set' ) . '.';
+        }
         if ( null === $candidate ) {
             $newest = self::newest_draft_timestamp();
-            $why[]  = 'Dispatch has filed no draft above the floor' . ( null !== $state['floor'] ? ' (ID ' . (int) $state['floor'] . ')' : '' ) . '.'
-                . ( $newest ? ' The newest Journal draft is from ' . self::local_time( $newest, $now ) . '.' : '' );
+            $why[]  = 'No Dispatch draft is above the floor' . ( null !== $state['floor'] ? ' (ID ' . (int) $state['floor'] . ')' : '' ) . '.'
+                . ( $newest ? ' The newest Journal draft is from ' . self::local_time( $newest, $now ) . ' site time.' : '' );
         } elseif ( $candidate['reasons'] ) {
             $labels = array_map( array( __CLASS__, 'reason_label' ), $candidate['reasons'] );
-            $why[]  = 'No draft is eligible. The closest is #' . (int) $candidate['id'] . ' "' . $candidate['title'] . '": ' . implode( '; ', $labels ) . '.';
+            $why[]  = 'The closest draft is #' . (int) $candidate['id'] . ' "' . $candidate['title'] . '": ' . implode( '; ', $labels ) . '.';
             if ( '' !== $candidate['note'] ) {
                 $why[] = 'Details: ' . $candidate['note'];
             }
@@ -782,9 +791,9 @@ final class Lunara_Journal_Autopublish {
             if ( 'outside_window' === $limit ) {
                 $why[] = sprintf( 'It is %s site time. Publication is allowed from %02d:00 to %02d:00.', $now->format( 'H:i' ), $policy['window_start'], $policy['window_end'] );
             } elseif ( 'daily_cap_reached' === $limit ) {
-                $why[] = sprintf( 'Today\'s cap is reached: %d of %d.', $state['published_today'] + $state['rehearsed_today'], $policy['daily_cap'] );
+                $why[] = sprintf( 'The daily cap is reached: %d counted today, and the cap is %d.', $state['published_today'] + $state['rehearsed_today'], $policy['daily_cap'] );
             } elseif ( 'spacing_wait' === $limit ) {
-                $why[] = sprintf( 'Entries are at least %d minutes apart. The next one is allowed at %s.', $policy['spacing_minutes'], self::local_time( (int) $state['next_allowed_at'], $now ) );
+                $why[] = sprintf( 'Entries are at least %d minutes apart. The next one is allowed at %s site time.', $policy['spacing_minutes'], self::local_time( (int) $state['next_allowed_at'], $now ) );
             }
         }
 
@@ -976,7 +985,8 @@ final class Lunara_Journal_Autopublish {
     }
 
     private static function admin_page_url( $notice ) {
-        return admin_url( 'admin.php?page=lunara-control-tower&autopublish=' . sanitize_key( $notice ) );
+        $page = class_exists( 'Lunara_Journal_Control_Tower' ) ? Lunara_Journal_Control_Tower::PAGE : 'lunara-control-tower';
+        return admin_url( 'admin.php?page=' . $page . '&autopublish=' . sanitize_key( $notice ) );
     }
 
     /* ------------------------------------------------------------------ */
