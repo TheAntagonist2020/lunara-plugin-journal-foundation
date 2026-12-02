@@ -1,20 +1,8 @@
-# Lunara Film Dispatch Automation
+# Dispatch release notes (standalone plugin, through 3.4.7)
 
-Private WordPress plugin source for the Lunara Film Dispatch automation system.
+Dispatch was its own plugin, Lunara Film Dispatch Automation, until Lunara Film Journal 4.0.0. It now ships inside this plugin under `includes/dispatch/` and shares the plugin version. These notes are the history of the standalone plugin. Paths in them (`includes/class-*.php`, `tests/...`) are the paths of that time; the code is now under `includes/dispatch/`. New changes are described in the pull request that makes them.
 
-## Role
-
-Dispatch aggregates film-news sources, routes eligible items through the Lunara editorial prompt, and hands verified draft payloads to Lunara Journal Foundation. Journal Foundation is a required dependency and is the only component allowed to create the canonical Journal drafts.
-
-## Source Locations
-
-- Local source: `C:\Users\silve_i21do49\OneDrive\Desktop\New folder\01_ACTIVE_PROJECTS\lunara-dispatch-first-draft-voice-20260801`
-- Live plugin: `/home/151589083/htdocs/wp-content/plugins/lunara-dispatch`
-- Continuity workspace: `C:\Users\silve_i21do49\OneDrive\Desktop\New folder`
-
-## Version
-
-Current baseline: `3.4.6`.
+Dispatch aggregates film-news sources, routes eligible items through the Journal editorial prompt, and hands verified draft payloads to the Journal ingest module, which is the only component that creates Journal drafts.
 
 ### 3.4.6 One entry is one draft; a quiet Journal explains itself
 

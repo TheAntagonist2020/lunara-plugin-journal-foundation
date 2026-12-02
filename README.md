@@ -1,8 +1,29 @@
-# LUNARA FILM Journal Foundation
+# Lunara Film Journal
 
-Version: 1.4.0
+Version: 4.0.0
 
-The Foundation owns the `journal` content model, ACF fields, versioned WordPress Control Plane, draft-first scope-gated security, provenance, validation, and the Fast Journal Desk used by the private LUNARA GPT.
+One WordPress plugin for the whole Journal. It owns the `journal` content model, ACF fields, the versioned Control Plane, the draft-first scope-gated bridge, provenance, validation, the Journal Desk, and the Dispatch automation that turns film-news sources into source-traceable Journal drafts.
+
+## One plugin (4.0.0)
+
+Until 4.0.0 this was two plugins: Journal Foundation (1.x, this repository) and Dispatch Automation (3.x, `lunara-plugin-dispatch`). They deployed separately, each checked the other's version, and a release could go live with the other half missing or inactive. They are one plugin now.
+
+- **One version.** `LUNARA_JOURNAL_FOUNDATION_VERSION` is the plugin version and `LUNARA_DISPATCH_VERSION` is the same value. The number starts at 4.0.0, above both old lines, so every stored minimum-version check still passes.
+- **One activation.** Activating the plugin sets up the Journal, then the Control Plane, then the Dispatch schedule. Deactivating it clears the Dispatch schedule.
+- **Nothing stored was renamed.** Class names, option names, post meta, cron hooks (`lunara_dispatch_scheduled`, `lunara_dispatch_manual_requested`), REST routes (`lunara/v1/journal/...`, `lunara/v1/dispatch/...`), block names (`lunara-dispatch/...`), the Dispatch settings screen (**Settings → Lunara Film Dispatch**) and the provider key names are unchanged. Drafts, pitches, run history, keys and the Hub keep working.
+- **Where the code is.** Journal: `includes/class-lunara-journal-*.php`. Dispatch: `includes/dispatch/`. Public block assets: `assets/dispatch/`. One `tests/` directory; CI runs every PHP test in it. The main file keeps its name, `lunara-journal-foundation.php`, so WordPress keeps the plugin's activation state.
+- **A new site.** The first Control Plane version starts from the Dispatch default feeds. Automation stays off until an administrator turns it on.
+
+The release notes of the standalone Dispatch plugin through 3.4.7 are in [`docs/dispatch-release-notes.md`](docs/dispatch-release-notes.md).
+
+### Moving a site from two plugins to one
+
+1. Deploy this plugin (4.0.0 or newer) and make sure it is active.
+2. If the separate **Lunara Film Dispatch Automation** plugin is still active, nothing breaks: WordPress loads it first, this plugin leaves its own Dispatch unloaded for that request, and a notice in wp-admin says to deactivate the separate plugin.
+3. Deactivate and delete the separate Dispatch plugin. It has no uninstall routine, so its settings, provider keys, sources and run history stay in place. Its deactivation clears the Dispatch schedule; this plugin puts the schedule back on the next page load.
+4. Remove the deployment connection of the retired `lunara-plugin-dispatch` repository so it cannot be deployed again.
+
+Do not activate the separate Dispatch plugin while this plugin is active with its own Dispatch loaded. WordPress stops that activation because both declare the same classes.
 
 ## Dalton's voice, one story at a time (1.4.0)
 
@@ -153,23 +174,24 @@ Authentication is header-only. Send access keys with `Authorization: Bearer <tok
 ## Dependencies
 
 - WordPress 6.4 or newer.
+- PHP 7.4 or newer.
 - ACF Pro for the fully editable Journal field interface.
-- Lunara Dispatch 3.2.5 or newer for Foundation 1.2.13 automated OpenAI collection, cost-safe Responses API requests, source-packet fallback, and complete Hub telemetry.
-- Journal protocol 1.x compatibility between Foundation and Dispatch.
+
+Dispatch is part of this plugin. The Journal protocol (1.x) between the two halves is still checked on every run, so a retired standalone Dispatch copy that is still active must speak it too.
 
 WordPress remains the authoritative runtime. The private GPT is the daily editorial interface. Notion is optional and is not required by Fast Journal Desk.
 
 ## Install order
 
-1. Confirm Lunara Dispatch Automation 3.2.5 or newer is active. When upgrading an older paired stack, disable automated runs until Dispatch has been upgraded first.
-2. Replace the existing LUNARA Journal Foundation with version 1.4.0.
-3. For production, update the private GPT Action schema using `openapi/lunara-journal-fast-desk.openapi.json`.
-4. For staging, use `openapi/lunara-journal-fast-desk.staging.openapi.json` and replace its staging host variable before importing it.
-5. Keep the current GPT instructions; the 1.2.13 automation routes are separate from the Journal Editor Action schema.
-6. Configure the GPT Action to use Bearer authentication. Existing scoped keys remain valid; reissue a key only if the installation still uses the retired legacy wildcard token.
+1. Deploy and activate Lunara Film Journal. On a site that still runs the separate Dispatch plugin, follow "Moving a site from two plugins to one" above.
+2. For production, update the private GPT Action schema using `openapi/lunara-journal-fast-desk.openapi.json`.
+3. For staging, use `openapi/lunara-journal-fast-desk.staging.openapi.json` and replace its staging host variable before importing it.
+4. Configure the GPT Action to use Bearer authentication. Existing scoped keys remain valid; reissue a key only if the installation still uses the retired legacy wildcard token.
+
+Recommended server secret names for the Dispatch providers: `LUNARA_DISPATCH_CLAUDE_API_KEY`, `LUNARA_DISPATCH_OPENAI_API_KEY`, `LUNARA_DISPATCH_GEMINI_API_KEY`, and `LUNARA_DISPATCH_GROK_API_KEY`. Do not commit provider API keys, WordPress application passwords, option exports, or environment files.
 
 ## Private Journal Desk app (1.4.0)
 
 Open `/journal-desk/` with your existing WordPress administrator login to review drafts, propose revisions, adjust the Journal voice, manage sources, run Dispatch, and approve publication. Add it to your iPhone Home Screen for a standalone view. The same canonical voice powers Dispatch and rewrite proposals. Existing publication gates remain in force. See [Journal Desk installation and verification](docs/journal-desk-app.md).
 
-**Pitches (1.3.2).** With Lunara Dispatch 3.3.0 or newer, the Desk's **Pitches** tab shows the stories Dispatch found while pitch mode is on. Choose Write it (with an optional angle) or Pass, and only approved pitches become drafts in the queue. The tab turns pitch mode on and off, and stores nothing of its own: it reads and decides through Dispatch's pitch routes with your WordPress session.
+**Pitches (1.3.2).** The Desk's **Pitches** tab shows the stories Dispatch found while pitch mode is on. Choose Write it (with an optional angle) or Pass, and only approved pitches become drafts in the queue. The tab turns pitch mode on and off, and stores nothing of its own: it reads and decides through Dispatch's pitch routes with your WordPress session.
