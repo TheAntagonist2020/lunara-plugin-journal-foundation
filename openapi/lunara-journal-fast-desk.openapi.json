@@ -220,7 +220,7 @@
       "get": {
         "operationId": "openJournalWorkspace",
         "summary": "Open one complete Journal editing workspace",
-        "description": "Returns the selected draft, full featured-image diagnostics (attachment, MIME, URL, dimensions, aspect ratio, alt text, errors and warnings), required editorial, source and provenance fields, current deterministic validation, and active compact editorial configuration. When the caller can also save the draft (a WordPress user who may edit it, or a key with the update scope), opening the workspace takes the draft out of the automatic publication lane for good: the person then publishes, reserves or rejects it. A key that can only read leaves no mark.",
+        "description": "Returns the draft, image diagnostics, editorial, source and provenance fields, validation and compact configuration. Opening it with a key that can save takes the draft out of the automatic publication lane for good: a person then publishes or rejects it.",
         "parameters": [
           {
             "name": "id",
