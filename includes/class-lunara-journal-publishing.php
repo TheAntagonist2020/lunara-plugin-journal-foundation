@@ -1,11 +1,25 @@
 <?php
-/** An explicitly approved reserve and timed delivery for the private Journal Desk. */
+/**
+ * Delivery worker for the private Journal Desk.
+ *
+ * One hourly tick serves three lanes: the automatic lane, an approved
+ * reserve, and timed delivery. A tick delivers at most one entry. The daily
+ * cap and the spacing count every published Journal entry, whatever path
+ * published it.
+ */
 if ( ! defined( 'ABSPATH' ) ) { exit; }
+
+require_once __DIR__ . '/class-lunara-journal-fields.php';
 
 final class Lunara_Journal_Publishing {
     const META = '_lunara_journal_delivery';
     const HOOK = 'lunara_journal_delivery_tick';
     const DUE_HOOK = 'lunara_journal_delivery_due';
+    const DAILY_CAP = 3;
+    const DAILY_CAP_MAX = 6;
+    const SPACING_MINUTES = 180;
+    const PACKET_MARKER = 'lunara-source-packet';
+    const PACKET_BRIEF = 'source packet, not publishable copy';
 
     public static function bootstrap() {
         add_action( 'rest_api_init', array( __CLASS__, 'register_routes' ) );
@@ -28,12 +42,25 @@ final class Lunara_Journal_Publishing {
         }
     }
 
-    /** Install a worker only after an administrator has approved delivery content. */
-    public static function ensure_schedule() {
-        if ( get_option( 'lunara_journal_delivery_active', false ) && ! wp_next_scheduled( self::HOOK ) ) {
-            return wp_schedule_event( time() + 60, 'hourly', self::HOOK );
+    /**
+     * Keep the hourly worker on the clock.
+     *
+     * An approved delivery schedules it on any request, as before. The
+     * automatic lane needs it too, so a missing event also comes back when
+     * the plugin loads in the admin or in cron, and on activation.
+     *
+     * @param bool $force Schedule whatever the request is. Activation passes true.
+     * @return bool|WP_Error
+     */
+    public static function ensure_schedule( $force = false ) {
+        if ( wp_next_scheduled( self::HOOK ) ) {
+            return true;
         }
-        return true;
+        $wanted = true === $force || get_option( 'lunara_journal_delivery_active', false );
+        if ( ! $wanted ) {
+            $wanted = ( function_exists( 'is_admin' ) && is_admin() ) || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() );
+        }
+        return $wanted ? wp_schedule_event( time() + 60, 'hourly', self::HOOK ) : true;
     }
 
     public static function rest_status( WP_REST_Request $request ) {
@@ -67,6 +94,8 @@ final class Lunara_Journal_Publishing {
             'cron' => array( 'disabled' => defined( 'DISABLE_WP_CRON' ) && DISABLE_WP_CRON, 'next_event' => wp_next_scheduled( self::HOOK ), 'requires_server_trigger' => true ),
             'publication' => array( 'enabled' => ! empty( $config['chatgpt']['may_publish'] ), 'can_publish' => current_user_can( 'publish_posts' ) ),
             'last_delivery' => get_option( 'lunara_journal_delivery_result', null ),
+            // The automatic lane: mode, floor, limits, why nothing published, and the last log rows.
+            'autopublish' => class_exists( 'Lunara_Journal_Autopublish' ) ? Lunara_Journal_Autopublish::status_payload() : null,
         );
     }
 
@@ -91,6 +120,8 @@ final class Lunara_Journal_Publishing {
                 delete_post_meta( $post->ID, self::META );
                 return self::response( array( 'id' => $post->ID, 'reserved' => false, 'revision' => Lunara_Journal_Desk_API::revision_for_post( $post->ID ) ) );
             }
+            $refusal = self::publish_refusal( $post );
+            if ( is_wp_error( $refusal ) ) { return $refusal; }
             $config = Lunara_Journal_Control_Plane::get_active_config();
             if ( empty( $config['chatgpt']['may_publish'] ) ) { return self::error( 'lunara_publish_disabled', 'Enable publishing in the Journal Control Plane before approving automatic delivery.', 403 ); }
             $validation = Lunara_Journal_Validator::validate_post( $post->ID, $config );
@@ -182,14 +213,26 @@ final class Lunara_Journal_Publishing {
         return get_posts( array( 'post_type' => 'journal', 'post_status' => array( 'draft', 'pending', 'private' ), 'posts_per_page' => 100, 'meta_key' => self::META, 'orderby' => 'modified', 'order' => 'ASC' ) );
     }
 
+    /** The worker clock, in site time. Tests and a replay set it through the filter. */
+    public static function now() {
+        $now = new DateTimeImmutable( 'now', wp_timezone() );
+        $filtered = self::filtered( 'lunara_journal_delivery_now', $now );
+        return $filtered instanceof DateTimeImmutable ? $filtered : $now;
+    }
+
+    /**
+     * One tick delivers at most one entry, whatever the lane.
+     *
+     * The automatic lane goes first. A reserve item fills a day that has
+     * nothing. A cadence draft with the hold lifted shares the daily cap and
+     * the spacing. A timed item goes out once its time has passed.
+     */
     public static function tick() {
         return Lunara_Journal_Desk_API::with_delivery_lock( static function () {
-            $now = new DateTimeImmutable( 'now', wp_timezone() );
-            if ( function_exists( 'apply_filters' ) ) {
-                $filtered_now = apply_filters( 'lunara_journal_delivery_now', $now );
-                if ( $filtered_now instanceof DateTimeImmutable ) {
-                    $now = $filtered_now;
-                }
+            $now = self::now();
+            if ( class_exists( 'Lunara_Journal_Autopublish' ) ) {
+                $automatic = Lunara_Journal_Autopublish::run( $now );
+                if ( is_array( $automatic ) && ! empty( $automatic['published'] ) ) { return; }
             }
             $posts = self::approved_posts();
             usort( $posts, static function ( $a, $b ) {
@@ -203,13 +246,16 @@ final class Lunara_Journal_Publishing {
                 $cadence_release = class_exists( 'Lunara_Journal_Cadence' ) && Lunara_Journal_Cadence::is_cadence_post( $post->ID ) && ! Lunara_Journal_Cadence::hold_is_on();
                 if ( ! empty( $approval['publish_at'] ) ) {
                     if ( $approval['publish_at'] > time() ) { continue; }
-                } elseif ( (int) $now->format( 'G' ) < 10 || ( $cadence_release ? self::published_today_count( $now ) >= Lunara_Journal_Cadence::DAILY_MAX : self::has_published_today( $now ) ) ) { continue; }
+                } elseif ( (int) $now->format( 'G' ) < 10 ) {
+                    continue;
+                } elseif ( $cadence_release ) {
+                    if ( self::published_today_count( $now ) >= self::daily_cap() || ! self::spacing_met( $now ) ) { continue; }
+                } elseif ( self::has_published_today( $now ) ) {
+                    continue;
+                }
                 $result = self::deliver( $post->ID );
                 update_option( 'lunara_journal_delivery_result', array( 'at' => gmdate( 'c' ), 'id' => $post->ID, 'published' => ! is_wp_error( $result ), 'message' => is_wp_error( $result ) ? $result->get_error_message() : 'Publication confirmed by WordPress.' ), false );
-                if ( empty( $approval['publish_at'] ) && ! is_wp_error( $result ) ) {
-                    if ( $cadence_release && self::published_today_count( $now ) < Lunara_Journal_Cadence::DAILY_MAX ) { continue; }
-                    break;
-                }
+                if ( ! is_wp_error( $result ) ) { break; }
             }
         } );
     }
@@ -218,10 +264,95 @@ final class Lunara_Journal_Publishing {
         return self::published_today_count( $now ) > 0;
     }
 
-    /** Published Journal entries for the local day, capped at the cadence maximum. */
-    private static function published_today_count( DateTimeImmutable $now ) {
-        $posts = get_posts( array( 'post_type' => 'journal', 'post_status' => 'publish', 'posts_per_page' => 3, 'fields' => 'ids', 'date_query' => array( array( 'after' => $now->format( 'Y-m-d' ) . ' 00:00:00', 'before' => $now->format( 'Y-m-d' ) . ' 23:59:59', 'inclusive' => true ) ) ) );
+    /** Journal entries published in the site-local day, by any path. */
+    public static function published_today_count( DateTimeImmutable $now ) {
+        $posts = get_posts( array( 'post_type' => 'journal', 'post_status' => 'publish', 'posts_per_page' => 20, 'fields' => 'ids', 'date_query' => array( array( 'after' => $now->format( 'Y-m-d' ) . ' 00:00:00', 'before' => $now->format( 'Y-m-d' ) . ' 23:59:59', 'inclusive' => true ) ) ) );
         return is_array( $posts ) ? count( $posts ) : 0;
+    }
+
+    /** Unix time of the newest published Journal entry, by any path. 0 when there is none. */
+    public static function last_published_timestamp() {
+        $posts = get_posts( array( 'post_type' => 'journal', 'post_status' => 'publish', 'posts_per_page' => 1, 'orderby' => 'date', 'order' => 'DESC' ) );
+        $post = is_array( $posts ) && ! empty( $posts ) ? $posts[0] : null;
+        if ( ! is_object( $post ) ) { return 0; }
+        $stamp = self::gmt_timestamp( isset( $post->post_date_gmt ) ? $post->post_date_gmt : '' );
+        if ( ! $stamp && ! empty( $post->post_date ) ) {
+            try { $stamp = ( new DateTimeImmutable( (string) $post->post_date, wp_timezone() ) )->getTimestamp(); } catch ( Exception $error ) { $stamp = 0; }
+        }
+        return max( 0, (int) $stamp );
+    }
+
+    /** Read a stored GMT time. Returns 0 for an empty, zero or unreadable value. */
+    public static function gmt_timestamp( $value ) {
+        $value = is_scalar( $value ) ? trim( (string) $value ) : '';
+        if ( '' === $value || 0 === strpos( $value, '0000-00-00' ) ) { return 0; }
+        try { $date = new DateTimeImmutable( $value, new DateTimeZone( 'UTC' ) ); } catch ( Exception $error ) { return 0; }
+        return max( 0, $date->getTimestamp() );
+    }
+
+    /** Entries allowed per site-local day across every path. Kept between 1 and 6. */
+    public static function daily_cap() {
+        return max( 1, min( self::DAILY_CAP_MAX, (int) self::filtered( 'lunara_journal_autopublish_daily_cap', self::DAILY_CAP ) ) );
+    }
+
+    /** Seconds that must pass after the newest published entry before a worker publishes again. */
+    public static function spacing_seconds() {
+        return 60 * max( 0, min( 1440, (int) self::filtered( 'lunara_journal_autopublish_spacing_minutes', self::SPACING_MINUTES ) ) );
+    }
+
+    public static function spacing_met( DateTimeImmutable $now ) {
+        $last = self::last_published_timestamp();
+        return ! $last || $now->getTimestamp() - $last >= self::spacing_seconds();
+    }
+
+    /** The unwritten packet text is still in the body. */
+    public static function has_packet_body( $post ) {
+        $content = is_object( $post ) && isset( $post->post_content ) ? (string) $post->post_content : '';
+        return 1 === preg_match( '/<!--\s*' . preg_quote( self::PACKET_MARKER, '/' ) . '\s*-->/i', $content ) || false !== stripos( $content, self::PACKET_BRIEF );
+    }
+
+    /** Dispatch filed this draft as a source packet. A rewrite does not clear that mark. */
+    public static function is_source_packet( $post ) {
+        if ( ! is_object( $post ) ) { return false; }
+        if ( self::truthy( get_post_meta( $post->ID, '_lunara_dispatch_source_packet', true ) ) ) { return true; }
+        $provider = str_replace( '-', '_', strtolower( trim( (string) get_post_meta( $post->ID, '_lunara_journal_initial_provider', true ) ) ) );
+        $prompt = strtolower( trim( (string) get_post_meta( $post->ID, '_lunara_journal_prompt_version', true ) ) );
+        return 'source_packet' === $provider || 0 === strpos( $prompt, 'source-packet' ) || self::has_packet_body( $post );
+    }
+
+    /**
+     * Why this draft may not be published or approved, or null when it may.
+     *
+     * Every publish path asks this. A person can lift each refusal by
+     * editing the draft, and the message says how.
+     *
+     * @param object $post Journal post.
+     * @return WP_Error|null
+     */
+    public static function publish_refusal( $post ) {
+        if ( ! is_object( $post ) ) { return null; }
+        $status = strtolower( trim( (string) Lunara_Journal_Fields::get( $post->ID, 'journal_status' ) ) );
+        if ( 'rejected' === $status ) {
+            return self::error( 'lunara_publish_rejected', 'This entry was rejected, so it cannot be published. To publish it after all, set its Journal Workflow Status to Ready for Editor and save the draft.', 409 );
+        }
+        if ( 'held' === $status ) {
+            return self::error( 'lunara_publish_held', 'This entry is on hold, so it cannot be published. To release it, set its Journal Workflow Status to Ready for Editor and save the draft.', 409 );
+        }
+        if ( get_post_meta( $post->ID, '_lunara_journal_ingest_quarantined', true ) ) {
+            return self::error( 'lunara_publish_quarantined', 'This draft was quarantined when it was filed, because its fields or terms did not save correctly. It cannot be published. Let Dispatch file the story again.', 409 );
+        }
+        if ( self::has_packet_body( $post ) ) {
+            return self::error( 'lunara_publish_source_packet', 'This draft is a source packet, not finished copy, so it cannot be published. Rewrite it as an entry and remove the editorial brief line first.', 409 );
+        }
+        return null;
+    }
+
+    private static function truthy( $value ) {
+        return in_array( $value, array( true, 1, '1', 'true', 'yes', 'on' ), true );
+    }
+
+    private static function filtered( $hook, $value ) {
+        return function_exists( 'apply_filters' ) ? apply_filters( $hook, $value ) : $value;
     }
 
     private static function deliver( $post_id ) {

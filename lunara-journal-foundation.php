@@ -74,6 +74,7 @@ require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-desk-a
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-story-wire.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-publishing.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-cadence.php';
+require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-autopublish.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-desk-rewriter.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-desk-app.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-automation.php';
@@ -1419,6 +1420,32 @@ final class Lunara_Journal_Foundation {
         return self::current_actor_context();
     }
 
+    /**
+     * Run one internal job under a named actor, so the bridge log and the
+     * attribution fields say who acted. The label grants nothing: no scope
+     * or capability check reads it.
+     *
+     * @param string   $actor    Actor name for the log.
+     * @param string   $client   Client name for the log.
+     * @param callable $callback The job.
+     * @return mixed The callback result.
+     */
+    public static function with_internal_actor( $actor, $client, $callback ) {
+        $previous = self::$current_access_profile;
+        self::$current_access_profile = array(
+            'id'     => 'internal',
+            'actor'  => sanitize_text_field( (string) $actor ),
+            'client' => sanitize_text_field( (string) $client ),
+            'auth'   => 'internal',
+            'scopes' => array(),
+        );
+        try {
+            return call_user_func( $callback );
+        } finally {
+            self::$current_access_profile = $previous;
+        }
+    }
+
     public static function record_bridge_log_entry( $post_id, $action, $context = array() ) {
         self::append_bridge_log( $post_id, $action, $context );
     }
@@ -2420,10 +2447,12 @@ Lunara_Journal_Desk_API::bootstrap();
 Lunara_Journal_Story_Wire::bootstrap();
 Lunara_Journal_Publishing::bootstrap();
 Lunara_Journal_Cadence::bootstrap();
+Lunara_Journal_Autopublish::bootstrap();
 Lunara_Journal_Desk_Rewriter::bootstrap();
 Lunara_Journal_Desk_App::bootstrap();
 Lunara_Journal_Automation::bootstrap();
 Lunara_Journal_Meta_Box::bootstrap();
 register_activation_hook( __FILE__, array( 'Lunara_Journal_Foundation', 'activate' ) );
 register_activation_hook( __FILE__, array( 'Lunara_Journal_Control_Plane', 'activate' ) );
+register_activation_hook( __FILE__, array( 'Lunara_Journal_Autopublish', 'activate' ) );
 register_deactivation_hook( __FILE__, array( 'Lunara_Journal_Foundation', 'deactivate' ) );
