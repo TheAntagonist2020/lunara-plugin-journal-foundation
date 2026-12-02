@@ -14,8 +14,8 @@ function jv_assert( $condition, $message ) { if ( ! $condition ) { fwrite( STDER
 function get_option( $key, $default = false ) { return $default; }
 function wp_strip_all_tags( $value ) { return trim( strip_tags( (string) $value ) ); }
 
-require_once $root . '/includes/class-prompts.php';
-require_once $root . '/includes/class-post-builder.php';
+require_once $root . '/includes/dispatch/class-prompts.php';
+require_once $root . '/includes/dispatch/class-post-builder.php';
 
 /* Fallback system prompt: only runs when Foundation is absent, but it must not contradict the compiled voice. */
 $system = Lunara_Dispatch_Prompts::legacy_system_prompt();
@@ -40,7 +40,7 @@ jv_assert( preg_match( '/^[\x09\x0A\x0D\x20-\x7E]*$/', str_replace( "\xC3\xB3", 
 jv_assert( 'plain ascii stays' === Lunara_Dispatch_Post_Builder::normalize_typographic_punctuation( 'plain ascii stays' ), 'ASCII input must pass through untouched.' );
 
 /* The split path runs the normalizer before it derives titles. */
-$builder_source = file_get_contents( $root . '/includes/class-post-builder.php' );
+$builder_source = file_get_contents( $root . '/includes/dispatch/class-post-builder.php' );
 $split_position = strpos( $builder_source, 'public function split_into_individual_posts(' );
 $normalize_position = strpos( $builder_source, 'self::normalize_typographic_punctuation( $html )', $split_position );
 $extract_position = strpos( $builder_source, '$this->extract_sections_with_body( $html )', $split_position );

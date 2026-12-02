@@ -35,7 +35,7 @@ class Lunara_Dispatch_Blocks {
     private static function register_style() {
         wp_register_style(
             'lunara-dispatch-blocks',
-            LUNARA_DISPATCH_URL . 'assets/css/lunara-dispatch-blocks.css',
+            LUNARA_DISPATCH_URL . 'css/lunara-dispatch-blocks.css',
             array(),
             LUNARA_DISPATCH_VERSION
         );
@@ -45,7 +45,7 @@ class Lunara_Dispatch_Blocks {
         self::register_style();
         wp_register_script(
             'lunara-dispatch-blocks',
-            LUNARA_DISPATCH_URL . 'assets/js/lunara-dispatch-blocks.js',
+            LUNARA_DISPATCH_URL . 'js/lunara-dispatch-blocks.js',
             array('wp-blocks', 'wp-block-editor', 'wp-components', 'wp-element', 'wp-i18n', 'wp-server-side-render'),
             LUNARA_DISPATCH_VERSION,
             true

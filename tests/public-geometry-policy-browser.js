@@ -11,7 +11,9 @@ function cssFiles(dir) {
         return entry.isDirectory() ? cssFiles(file) : entry.name.endsWith('.css') ? [file] : [];
     });
 }
-const files = cssFiles(path.join(root, 'assets/css'));
+// Public stylesheets only. The Control Plane and Journal Desk sheets under
+// assets/admin and assets/desk are private tools, exempt from public geometry.
+const files = cssFiles(path.join(root, 'assets/dispatch/css'));
 assert.ok(files.length, 'Public stylesheet inventory must not be empty');
 const markup = execFileSync(process.env.PHP_BINARY || 'php', [path.join(__dirname,'public-blocks-fixture.php')], {encoding:'utf8'});
 (async () => {

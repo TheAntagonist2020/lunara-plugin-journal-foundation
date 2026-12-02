@@ -28,7 +28,7 @@ function cadence_check( $ok, $message ) {
 	}
 }
 
-require $root . '/includes/class-cadence.php';
+require $root . '/includes/dispatch/class-cadence.php';
 
 $zone = new DateTimeZone( 'America/Chicago' );
 $at = static function ( $clock ) use ( $zone ) {
@@ -157,7 +157,7 @@ cadence_check( is_array( $queue ) && 1 === count( $queue ) && 'draft' === $queue
 $refused = Lunara_Dispatch_Cadence::persist_draft( array( 'content' => 'no' ), array( 'post_status' => 'publish' ) );
 cadence_check( is_wp_error( $refused ), 'persist refuses a publish status before it writes' );
 
-require $root . '/includes/class-admin.php';
+require $root . '/includes/dispatch/class-admin.php';
 $admin = ( new ReflectionClass( 'Lunara_Dispatch_Admin' ) )->newInstanceWithoutConstructor();
 cadence_check( '0' === $admin->sanitize_cadence_hold( '0' ) && '1' === $admin->sanitize_cadence_hold( '1' ) && '1' === $admin->sanitize_cadence_hold( 'anything' ), 'the settings control stores the hold as on unless it is explicitly off' );
 

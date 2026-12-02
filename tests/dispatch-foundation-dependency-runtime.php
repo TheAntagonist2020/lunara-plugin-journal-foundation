@@ -21,7 +21,7 @@ function wp_insert_post() {
     return 77;
 }
 
-require_once $root . DIRECTORY_SEPARATOR . 'includes/class-journal-ingest-bridge.php';
+require_once $root . DIRECTORY_SEPARATOR . 'includes/dispatch/class-journal-ingest-bridge.php';
 
 $result = Lunara_Dispatch_Journal_Ingest_Bridge::ingest_payload( array(
     'idempotency_key' => 'source-1-section-0',

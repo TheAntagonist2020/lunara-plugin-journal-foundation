@@ -252,13 +252,13 @@ function dispatch_runtime_assert( $condition, $message, &$failures ) {
     }
 }
 
-require_once $root . DIRECTORY_SEPARATOR . 'includes/class-control-plane-client.php';
-require_once $root . DIRECTORY_SEPARATOR . 'includes/class-journal-ingest-bridge.php';
-require_once $root . DIRECTORY_SEPARATOR . 'includes/class-post-builder.php';
-require_once $root . DIRECTORY_SEPARATOR . 'includes/class-prompts.php';
-require_once $root . DIRECTORY_SEPARATOR . 'includes/class-source-packet-builder.php';
-require_once $root . DIRECTORY_SEPARATOR . 'includes/class-image-handler.php';
-require_once $root . DIRECTORY_SEPARATOR . 'includes/class-feed-fetcher.php';
+require_once $root . DIRECTORY_SEPARATOR . 'includes/dispatch/class-control-plane-client.php';
+require_once $root . DIRECTORY_SEPARATOR . 'includes/dispatch/class-journal-ingest-bridge.php';
+require_once $root . DIRECTORY_SEPARATOR . 'includes/dispatch/class-post-builder.php';
+require_once $root . DIRECTORY_SEPARATOR . 'includes/dispatch/class-prompts.php';
+require_once $root . DIRECTORY_SEPARATOR . 'includes/dispatch/class-source-packet-builder.php';
+require_once $root . DIRECTORY_SEPARATOR . 'includes/dispatch/class-image-handler.php';
+require_once $root . DIRECTORY_SEPARATOR . 'includes/dispatch/class-feed-fetcher.php';
 
 $context = array(
     'run_id' => 'run-first',

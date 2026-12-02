@@ -1,6 +1,6 @@
 <?php
 /**
- * Source-level release contract for the standalone Dispatch package.
+ * Source-level release contract for the Dispatch module of the Journal plugin.
  * Run: php tests/dispatch-stabilization-contract.php
  */
 
@@ -27,20 +27,20 @@ function dispatch_contract_excludes($content, $needle, $label, &$failures) {
     }
 }
 
-$bootstrap = dispatch_contract_file($root, 'lunara-dispatch.php');
-$plugin = dispatch_contract_file($root, 'includes/class-plugin.php');
-$admin = dispatch_contract_file($root, 'includes/class-admin.php');
-$feed = dispatch_contract_file($root, 'includes/class-feed-fetcher.php');
-$ai = dispatch_contract_file($root, 'includes/class-ai-client.php');
-$images = dispatch_contract_file($root, 'includes/class-image-handler.php');
-$posts = dispatch_contract_file($root, 'includes/class-post-builder.php');
-$blocks = dispatch_contract_file($root, 'includes/class-blocks.php');
-$prompts = dispatch_contract_file($root, 'includes/class-prompts.php');
-$control = dispatch_contract_file($root, 'includes/class-control-plane-client.php');
-$bridge = dispatch_contract_file($root, 'includes/class-journal-ingest-bridge.php');
-$reader = dispatch_contract_file($root, 'includes/class-source-reader.php');
-$sources = dispatch_contract_file($root, 'includes/class-sources.php');
-$site_studio = dispatch_contract_file($root, 'includes/class-site-studio.php');
+$bootstrap = dispatch_contract_file($root, 'lunara-journal-foundation.php');
+$plugin = dispatch_contract_file($root, 'includes/dispatch/class-plugin.php');
+$admin = dispatch_contract_file($root, 'includes/dispatch/class-admin.php');
+$feed = dispatch_contract_file($root, 'includes/dispatch/class-feed-fetcher.php');
+$ai = dispatch_contract_file($root, 'includes/dispatch/class-ai-client.php');
+$images = dispatch_contract_file($root, 'includes/dispatch/class-image-handler.php');
+$posts = dispatch_contract_file($root, 'includes/dispatch/class-post-builder.php');
+$blocks = dispatch_contract_file($root, 'includes/dispatch/class-blocks.php');
+$prompts = dispatch_contract_file($root, 'includes/dispatch/class-prompts.php');
+$control = dispatch_contract_file($root, 'includes/dispatch/class-control-plane-client.php');
+$bridge = dispatch_contract_file($root, 'includes/dispatch/class-journal-ingest-bridge.php');
+$reader = dispatch_contract_file($root, 'includes/dispatch/class-source-reader.php');
+$sources = dispatch_contract_file($root, 'includes/dispatch/class-sources.php');
+$site_studio = dispatch_contract_file($root, 'includes/dispatch/class-site-studio.php');
 $readme = dispatch_contract_file($root, 'README.md');
 $deployignore = dispatch_contract_file($root, '.deployignore');
 
@@ -120,7 +120,7 @@ dispatch_contract_contains($bridge, 'lunara_dispatch_foundation_required', 'abse
 dispatch_contract_excludes($bridge, 'wp_insert_post(', 'Journal bridge retains a standalone insert fallback', $failures);
 dispatch_contract_contains($bootstrap, "class-journal-ingest-bridge.php", 'Journal ingest bridge is not loaded', $failures);
 dispatch_contract_contains($admin, 'Journal Foundation dependency:', 'admin health does not surface the required Foundation dependency', $failures);
-dispatch_contract_contains($bootstrap, "includes/class-site-studio.php", 'redacted Site Studio compatibility module is not always loaded', $failures);
+dispatch_contract_contains($bootstrap, "class-site-studio.php", 'redacted Site Studio compatibility module is not always loaded', $failures);
 dispatch_contract_contains($site_studio, "add_filter( 'lunara_site_studio_surfaces'", 'Dispatch does not contribute its inert guided handoff', $failures);
 dispatch_contract_contains($site_studio, "'capability'          => 'manage_options'", 'Dispatch handoff does not retain manage_options', $failures);
 dispatch_contract_contains($site_studio, "options-general.php?page=lunara-dispatch-settings", 'Dispatch handoff lost its canonical settings URL', $failures);
@@ -139,7 +139,7 @@ if (in_array('includes', $deployignore_lines, true) || in_array('includes/**', $
 if (!defined('ABSPATH')) {
     define('ABSPATH', $root . DIRECTORY_SEPARATOR);
 }
-require_once $root . DIRECTORY_SEPARATOR . 'includes/class-control-plane-client.php';
+require_once $root . DIRECTORY_SEPARATOR . 'includes/dispatch/class-control-plane-client.php';
 if (!Lunara_Dispatch_Control_Plane_Client::supports_protocol('1.2.1')) {
     $failures[] = 'major-1 Journal protocol should be supported';
 }
@@ -150,7 +150,7 @@ foreach (array('2.0.0', '1.2', '', null, array()) as $unsupported_protocol) {
     }
 }
 
-foreach (array('assets/js/lunara-dispatch-blocks.js', 'assets/css/lunara-dispatch-blocks.css') as $asset) {
+foreach (array('assets/dispatch/js/lunara-dispatch-blocks.js', 'assets/dispatch/css/lunara-dispatch-blocks.css') as $asset) {
     if (!is_file($root . DIRECTORY_SEPARATOR . $asset)) {
         $failures[] = 'missing block asset: ' . $asset;
     }

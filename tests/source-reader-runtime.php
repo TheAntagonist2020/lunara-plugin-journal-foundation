@@ -49,7 +49,7 @@ $reader_responses['https://example.com/data'] = array(
     'body'    => '{"not":"an article"}',
 );
 
-require dirname( __DIR__ ) . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'class-source-reader.php';
+require dirname( __DIR__ ) . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'dispatch' . DIRECTORY_SEPARATOR . 'class-source-reader.php';
 
 $reader = new Lunara_Dispatch_Source_Reader();
 $first  = $reader->read( 'https://example.com/story' );

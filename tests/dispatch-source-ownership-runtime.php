@@ -60,8 +60,8 @@ final class Lunara_Journal_Control_Plane {
 	}
 }
 
-require_once $root . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'class-control-plane-client.php';
-require_once $root . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'class-sources.php';
+require_once $root . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'dispatch' . DIRECTORY_SEPARATOR . 'class-control-plane-client.php';
+require_once $root . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'dispatch' . DIRECTORY_SEPARATOR . 'class-sources.php';
 
 $legacy_sources = array(
 	array(

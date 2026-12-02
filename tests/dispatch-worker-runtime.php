@@ -6,7 +6,7 @@
 
 $root = dirname( __DIR__ );
 define( 'ABSPATH', $root . DIRECTORY_SEPARATOR );
-define( 'LUNARA_DISPATCH_DIR', $root . DIRECTORY_SEPARATOR );
+define( 'LUNARA_DISPATCH_DIR', $root . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'dispatch' . DIRECTORY_SEPARATOR );
 define( 'MINUTE_IN_SECONDS', 60 );
 define( 'HOUR_IN_SECONDS', 3600 );
 
@@ -104,7 +104,7 @@ class Dispatch_Worker_AI {
     }
 }
 
-require_once $root . DIRECTORY_SEPARATOR . 'includes/class-plugin.php';
+require_once $root . DIRECTORY_SEPARATOR . 'includes/dispatch/class-plugin.php';
 
 $plugin = Lunara_Dispatch_Plugin::instance();
 $plugin->feed_fetcher = new Dispatch_Worker_Feed();

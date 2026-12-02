@@ -17,8 +17,8 @@ function esc_url_raw( $value ) { return filter_var( (string) $value, FILTER_SANI
 function esc_url( $value ) { return esc_url_raw( $value ); }
 function esc_html( $value ) { return htmlspecialchars( (string) $value, ENT_QUOTES, 'UTF-8' ); }
 
-require_once $root . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'class-source-packet-builder.php';
-require_once $root . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'class-post-builder.php';
+require_once $root . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'dispatch' . DIRECTORY_SEPARATOR . 'class-source-packet-builder.php';
+require_once $root . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'dispatch' . DIRECTORY_SEPARATOR . 'class-post-builder.php';
 
 $items = array(
 	array(

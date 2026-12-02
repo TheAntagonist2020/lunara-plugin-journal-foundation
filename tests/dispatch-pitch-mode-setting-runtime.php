@@ -8,13 +8,13 @@
  * one switch in both of its branches, so a silent Journal can be put back on the feeds from wp-admin.
  */
 $root = dirname( __DIR__ );
-$source = file_get_contents( $root . '/includes/class-admin.php' );
+$source = file_get_contents( $root . '/includes/dispatch/class-admin.php' );
 $checks = 0;
 function pm_assert( $condition, $message ) {
     ++$GLOBALS['checks'];
     if ( ! $condition ) { fwrite( STDERR, "Pitch mode setting: $message\n" ); exit( 1 ); }
 }
-pm_assert( is_string( $source ) && '' !== $source, 'includes/class-admin.php is readable' );
+pm_assert( is_string( $source ) && '' !== $source, 'includes/dispatch/class-admin.php is readable' );
 
 $start = strpos( $source, 'public function sanitize_pitch_mode(' );
 pm_assert( false !== $start, 'the sanitizer exists' );

@@ -71,18 +71,18 @@ class Lunara_Dispatch_Plugin {
 
     public function ensure_services() {
         if (!$this->feed_fetcher) {
-            require_once LUNARA_DISPATCH_DIR . 'includes/class-feed-fetcher.php';
-            require_once LUNARA_DISPATCH_DIR . 'includes/class-ai-client.php';
-            require_once LUNARA_DISPATCH_DIR . 'includes/class-image-handler.php';
-            require_once LUNARA_DISPATCH_DIR . 'includes/class-source-packet-builder.php';
-            require_once LUNARA_DISPATCH_DIR . 'includes/class-post-builder.php';
+            require_once __DIR__ . '/class-feed-fetcher.php';
+            require_once __DIR__ . '/class-ai-client.php';
+            require_once __DIR__ . '/class-image-handler.php';
+            require_once __DIR__ . '/class-source-packet-builder.php';
+            require_once __DIR__ . '/class-post-builder.php';
             $this->feed_fetcher  = new Lunara_Dispatch_Feed_Fetcher();
             $this->ai_client     = new Lunara_Dispatch_AI_Client();
             $this->image_handler = new Lunara_Dispatch_Image_Handler();
             $this->post_builder  = new Lunara_Dispatch_Post_Builder();
         }
         if (!$this->source_reader) {
-            require_once LUNARA_DISPATCH_DIR . 'includes/class-source-reader.php';
+            require_once __DIR__ . '/class-source-reader.php';
             $this->source_reader = new Lunara_Dispatch_Source_Reader();
         }
     }

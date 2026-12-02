@@ -111,7 +111,7 @@ final class Lunara_Dispatch_Sources {
 	}
 }
 
-$module = $root . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'class-site-studio.php';
+$module = $root . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'dispatch' . DIRECTORY_SEPARATOR . 'class-site-studio.php';
 if ( ! is_file( $module ) ) {
 	fwrite( STDERR, "Dispatch Site Studio runtime failed:\n- Site Studio module is missing.\n" );
 	exit( 1 );

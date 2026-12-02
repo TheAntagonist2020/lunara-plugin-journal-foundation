@@ -1,9 +1,12 @@
 <?php
 /**
- * Plugin Name: LUNARA FILM Journal Foundation
- * Description: Registers the LUNARA FILM Journal content model, ACF fields, draft-first scope-gated bridge, authoritative Control Plane, and Fast Journal Desk for Dispatch and ChatGPT.
- * Version: 1.5.5
- * Author: LUNARA FILM
+ * Plugin Name: Lunara Film Journal
+ * Plugin URI: https://lunarafilm.com
+ * Description: The Lunara Film Journal in one plugin: the Journal content model, ACF fields, Control Plane, Journal Desk and draft-first scope-gated bridge, with the Dispatch automation that turns film-news sources into source-traceable Journal drafts.
+ * Version: 4.0.0
+ * Author: Lunara Film
+ * License: GPL v2 or later
+ * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  * Requires at least: 6.4
  * Requires PHP: 7.4
  * Requires Plugins: advanced-custom-fields-pro
@@ -14,11 +17,30 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+// One version for the whole plugin. Journal Foundation (1.x) and Dispatch
+// Automation (3.x) were separate plugins until 4.0.0; the number starts above
+// both so every stored minimum-version check still passes.
 if ( ! defined( 'LUNARA_JOURNAL_FOUNDATION_VERSION' ) ) {
-    define( 'LUNARA_JOURNAL_FOUNDATION_VERSION', '1.5.5' );
+    define( 'LUNARA_JOURNAL_FOUNDATION_VERSION', '4.0.0' );
 }
 if ( ! defined( 'LUNARA_JOURNAL_FOUNDATION_FILE' ) ) {
     define( 'LUNARA_JOURNAL_FOUNDATION_FILE', __FILE__ );
+}
+
+// Dispatch is part of this plugin. A copy of the retired standalone Dispatch
+// plugin that is still active loads before this file (WordPress loads active
+// plugins in path order) and has already declared the same classes. This
+// plugin then leaves its own Dispatch code unloaded for the request, works
+// with that copy as Journal Foundation always did, and asks the administrator
+// to deactivate it (render_dependency_notice()).
+if ( ! defined( 'LUNARA_JOURNAL_BUNDLED_DISPATCH' ) ) {
+    define( 'LUNARA_JOURNAL_BUNDLED_DISPATCH', ! defined( 'LUNARA_DISPATCH_VERSION' ) && ! class_exists( 'Lunara_Dispatch_Plugin', false ) );
+}
+if ( LUNARA_JOURNAL_BUNDLED_DISPATCH ) {
+    define( 'LUNARA_DISPATCH_VERSION', LUNARA_JOURNAL_FOUNDATION_VERSION );
+    define( 'LUNARA_DISPATCH_FILE', __FILE__ );
+    define( 'LUNARA_DISPATCH_DIR', plugin_dir_path( __FILE__ ) . 'includes/dispatch/' );
+    define( 'LUNARA_DISPATCH_URL', plugin_dir_url( __FILE__ ) . 'assets/dispatch/' );
 }
 
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-protocol.php';
@@ -188,6 +210,17 @@ final class Lunara_Journal_Foundation {
         flush_rewrite_rules();
     }
 
+    /**
+     * True when the Dispatch code running in this request is this plugin's
+     * own. False only while the retired standalone Dispatch plugin is still
+     * active beside this one.
+     *
+     * @return bool
+     */
+    public static function dispatch_is_bundled() {
+        return defined( 'LUNARA_JOURNAL_BUNDLED_DISPATCH' ) && LUNARA_JOURNAL_BUNDLED_DISPATCH;
+    }
+
     public static function render_dependency_notice() {
         if ( ! current_user_can( 'manage_options' ) ) {
             return;
@@ -198,21 +231,24 @@ final class Lunara_Journal_Foundation {
             $messages[] = 'ACF Pro must be active before the Journal editorial fields can be edited.';
         }
 
-        if ( ! class_exists( 'Lunara_Dispatch_Plugin' ) ) {
-            $messages[] = 'Lunara Film Dispatch 3.2.0 or newer is required for automated draft collection and Fast Desk runs.';
-        } elseif ( ! defined( 'LUNARA_DISPATCH_VERSION' ) || version_compare( LUNARA_DISPATCH_VERSION, '3.2.0', '<' ) ) {
-            $messages[] = 'The active Lunara Film Dispatch version is not compatible. Install version 3.2.0 or newer.';
-        } elseif ( ! class_exists( 'Lunara_Dispatch_Control_Plane_Client' ) || ! method_exists( 'Lunara_Dispatch_Control_Plane_Client', 'supports_protocol' ) ) {
-            $messages[] = 'Lunara Film Dispatch is missing the required Journal protocol compatibility contract.';
-        } elseif ( ! Lunara_Dispatch_Control_Plane_Client::supports_protocol( Lunara_Journal_Protocol::VERSION ) ) {
-            $messages[] = 'Lunara Film Dispatch does not support Journal protocol ' . Lunara_Journal_Protocol::VERSION . '.';
+        if ( ! self::dispatch_is_bundled() ) {
+            // The retired standalone Dispatch plugin is still active and its
+            // code is the Dispatch running in this request.
+            $messages[] = 'The separate Lunara Film Dispatch Automation plugin is still active. Lunara Film Journal now includes Dispatch. Deactivate and delete the separate plugin; its settings, provider keys, sources and run history stay in place.';
+            if ( ! class_exists( 'Lunara_Dispatch_Plugin' ) || ! defined( 'LUNARA_DISPATCH_VERSION' ) || version_compare( LUNARA_DISPATCH_VERSION, '3.2.0', '<' ) ) {
+                $messages[] = 'Until then, the active separate Lunara Film Dispatch version is not compatible. Version 3.2.0 or newer is required.';
+            } elseif ( ! class_exists( 'Lunara_Dispatch_Control_Plane_Client' ) || ! method_exists( 'Lunara_Dispatch_Control_Plane_Client', 'supports_protocol' ) ) {
+                $messages[] = 'Until then, the separate Lunara Film Dispatch is missing the required Journal protocol compatibility contract.';
+            } elseif ( ! Lunara_Dispatch_Control_Plane_Client::supports_protocol( Lunara_Journal_Protocol::VERSION ) ) {
+                $messages[] = 'Until then, the separate Lunara Film Dispatch does not support Journal protocol ' . Lunara_Journal_Protocol::VERSION . '.';
+            }
         }
 
         if ( empty( $messages ) ) {
             return;
         }
 
-        echo '<div class="notice notice-error"><p><strong>LUNARA FILM Journal Foundation needs attention.</strong></p><ul>';
+        echo '<div class="notice notice-error"><p><strong>Lunara Film Journal needs attention.</strong></p><ul>';
         foreach ( $messages as $message ) {
             echo '<li>' . esc_html( $message ) . '</li>';
         }
@@ -3018,3 +3054,27 @@ Lunara_Journal_Automation::bootstrap();
 register_activation_hook( __FILE__, array( 'Lunara_Journal_Foundation', 'activate' ) );
 register_activation_hook( __FILE__, array( 'Lunara_Journal_Control_Plane', 'activate' ) );
 register_deactivation_hook( __FILE__, array( 'Lunara_Journal_Foundation', 'deactivate' ) );
+
+// Dispatch loads after the Journal classes it reads its runtime from, and its
+// activation follows the Control Plane's so the first schedule comes from the
+// active configuration.
+if ( LUNARA_JOURNAL_BUNDLED_DISPATCH ) {
+    require_once LUNARA_DISPATCH_DIR . 'class-control-plane-client.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-journal-ingest-bridge.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-prompts.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-sources.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-blocks.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-cadence.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-plugin.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-pitches.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-site-studio.php';
+    if ( is_admin() ) {
+        require_once LUNARA_DISPATCH_DIR . 'class-admin.php';
+    }
+
+    register_activation_hook( __FILE__, array( 'Lunara_Dispatch_Plugin', 'on_activate' ) );
+    register_deactivation_hook( __FILE__, array( 'Lunara_Dispatch_Plugin', 'on_deactivate' ) );
+
+    add_action( 'plugins_loaded', array( 'Lunara_Dispatch_Plugin', 'instance' ) );
+    Lunara_Dispatch_Pitches::bootstrap();
+}

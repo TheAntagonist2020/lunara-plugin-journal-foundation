@@ -98,7 +98,7 @@ if ( 'client' === $part ) {
 		public static function user_directive_prompt() { return 'USER DIRECTIVE'; }
 		public static function user_directive( $news ) { return "USER DIRECTIVE\n" . $news; }
 	}
-	require $root . '/includes/class-ai-client.php';
+	require $root . '/includes/dispatch/class-ai-client.php';
 
 	$entry = '<h3>Paramount Let It Be Weird</h3><p>Entry.</p><p>Question?</p>';
 	$ok = array( 200, array(
@@ -170,7 +170,7 @@ if ( 'cap' === $part ) {
 	class Lunara_Journal_Control_Plane {
 		public static function get_dispatch_runtime_config() { return $GLOBALS['cv_runtime']; }
 	}
-	require $root . '/includes/class-control-plane-client.php';
+	require $root . '/includes/dispatch/class-control-plane-client.php';
 	$base = array( 'protocol_version' => '1.2.2', 'max_tokens' => 16000, 'models' => array() );
 	foreach ( array( 'claude' => 16000, 'openai' => 2200, 'gemini' => 2200, 'grok' => 2200 ) as $provider => $cap ) {
 		$GLOBALS['cv_runtime'] = array_merge( $base, array( 'provider' => $provider ) );
@@ -271,8 +271,8 @@ if ( 'revision' === $part ) {
 		public static function model_for_provider() { return 'claude-opus-5'; }
 		public static function house_tells() { return array( 'notably,', 'poised to' ); }
 	}
-	require $root . '/includes/class-post-builder.php';
-	require $root . '/includes/class-plugin.php';
+	require $root . '/includes/dispatch/class-post-builder.php';
+	require $root . '/includes/dispatch/class-plugin.php';
 
 	$plugin = Lunara_Dispatch_Plugin::instance();
 	$plugin->feed_fetcher  = new CV_Feed();

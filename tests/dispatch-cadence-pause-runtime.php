@@ -36,7 +36,7 @@ function pause_check( $ok, $message ) {
 	}
 }
 
-require $root . '/includes/class-cadence.php';
+require $root . '/includes/dispatch/class-cadence.php';
 
 $now = new DateTimeImmutable( '2026-11-21 20:05:00', new DateTimeZone( 'America/Chicago' ) );
 $topic = array(

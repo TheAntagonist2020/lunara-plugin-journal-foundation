@@ -72,7 +72,7 @@ test('Desk Pitches tab decides pitches over Dispatch routes with the session non
   app.dom.window.close();
 });
 
-test('an older Dispatch without the pitch gate gets an honest update message', async()=>{
+test('an old standalone Dispatch without the pitch gate gets an honest message', async()=>{
   const app=boot(async(url)=>{
     if(url.endsWith('/dispatch/pitches'))return json({code:'rest_no_route',message:'No route was found matching the URL and request method.'},404);
     if(url.endsWith('/settings'))return json({publication:{},voice:{banned_phrases:[]}});
@@ -82,6 +82,6 @@ test('an older Dispatch without the pitch gate gets an honest update message', a
   assert.doesNotMatch(d.querySelector('.status-strip').textContent,/pitch/i);
   assert.equal(d.querySelector('.notice'),null,'the quiet startup check raises no alert');
   await click('[data-view="pitches"]');
-  assert.match(d.querySelector('.empty').textContent,/Lunara Film Dispatch 3\.3\.0 or later/);
+  assert.match(d.querySelector('.empty').textContent,/Deactivate the separate Lunara Film Dispatch plugin/);
   app.dom.window.close();
 });

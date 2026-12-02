@@ -73,7 +73,7 @@ final class Lunara_Dispatch_Control_Plane_Client {
 	public static function model_for_provider() { return self::$model; }
 }
 
-require_once $root . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'class-ai-client.php';
+require_once $root . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'dispatch' . DIRECTORY_SEPARATOR . 'class-ai-client.php';
 
 $client = new Lunara_Dispatch_AI_Client();
 $result = $client->generate( str_repeat( 'source ', 5000 ) );

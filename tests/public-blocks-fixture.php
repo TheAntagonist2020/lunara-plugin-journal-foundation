@@ -40,7 +40,7 @@ class WP_Query {
     public function have_posts() { return $this->index < 3; }
     public function the_post() { $GLOBALS['fixture_post'] = ++$this->index; }
 }
-require dirname(__DIR__) . '/includes/class-blocks.php';
+require dirname(__DIR__) . '/includes/dispatch/class-blocks.php';
 $attributes = ['showImage' => true, 'showExcerpt' => true, 'showDate' => true, 'showType' => true];
 foreach (['grid', 'list', 'rail'] as $layout) {
     echo '<section data-layout="' . $layout . '">';

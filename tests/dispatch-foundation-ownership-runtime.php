@@ -253,7 +253,7 @@ class Lunara_Dispatch_Plugin {
 	public function queue_manual_run() { return array( 'success' => true ); }
 }
 
-require_once $root . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'class-admin.php';
+require_once $root . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'dispatch' . DIRECTORY_SEPARATOR . 'class-admin.php';
 
 $plugin = new Lunara_Dispatch_Plugin();
 $admin  = new Lunara_Dispatch_Admin( $plugin );

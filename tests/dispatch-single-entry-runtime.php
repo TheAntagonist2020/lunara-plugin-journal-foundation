@@ -16,7 +16,7 @@ define( 'ABSPATH', $root . DIRECTORY_SEPARATOR );
 function wp_strip_all_tags( $value ) { return strip_tags( (string) $value ); }
 function get_bloginfo() { return 'UTF-8'; }
 
-require_once $root . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'class-post-builder.php';
+require_once $root . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'dispatch' . DIRECTORY_SEPARATOR . 'class-post-builder.php';
 
 $failures = array();
 function single_entry_check( $ok, $message ) {

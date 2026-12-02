@@ -6,7 +6,7 @@
  */
 
 define( 'ABSPATH', __DIR__ . DIRECTORY_SEPARATOR );
-define( 'LUNARA_DISPATCH_DIR', dirname( __DIR__ ) . DIRECTORY_SEPARATOR );
+define( 'LUNARA_DISPATCH_DIR', dirname( __DIR__ ) . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'dispatch' . DIRECTORY_SEPARATOR );
 define( 'MINUTE_IN_SECONDS', 60 );
 
 function is_admin() { return false; }
@@ -38,7 +38,7 @@ class Lunara_Journal_Automation {
     }
 }
 
-require dirname( __DIR__ ) . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'class-plugin.php';
+require dirname( __DIR__ ) . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'dispatch' . DIRECTORY_SEPARATOR . 'class-plugin.php';
 
 $plugin = Lunara_Dispatch_Plugin::instance();
 $plugin->feed_fetcher = new Radar_Feed_Stub();
