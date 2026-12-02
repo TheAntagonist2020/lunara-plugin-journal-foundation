@@ -220,7 +220,7 @@
       "get": {
         "operationId": "openJournalWorkspace",
         "summary": "Open one complete Journal editing workspace",
-        "description": "Returns the selected draft, required editorial, source and provenance fields, current deterministic validation, and the active compact editorial configuration. It deliberately omits the full audit log.",
+        "description": "Returns the selected draft, required editorial, source and provenance fields, current deterministic validation, and the active compact editorial configuration. It omits the full audit log. Opening it with a key that can save takes the draft out of the automatic lane for good.",
         "parameters": [
           {
             "name": "id",

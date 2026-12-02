@@ -508,9 +508,14 @@ final class Lunara_Journal_Meta_Box {
 
         self::save_section( $post_id, $submitted, ! empty( $touched[ Lunara_Journal_Fields::PRIMARY_SECTION ] ) );
 
+        // The message is about the newest save of this user on this entry. A
+        // save can come from a page that is not drawn again, as Preview does,
+        // so a save with nothing to report also takes an older message away.
         if ( self::$refused ) {
             self::leave_notice( $post_id, false, self::$refused );
             self::$refused = array();
+        } else {
+            delete_transient( self::notice_key( $post_id ) );
         }
     }
 

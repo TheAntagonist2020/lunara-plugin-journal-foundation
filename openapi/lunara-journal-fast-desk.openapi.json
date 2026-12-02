@@ -220,7 +220,7 @@
       "get": {
         "operationId": "openJournalWorkspace",
         "summary": "Open one complete Journal editing workspace",
-        "description": "Returns the draft, image diagnostics, editorial, source and provenance fields, validation and compact configuration. Opening it with a key that can save takes the draft out of the automatic publication lane for good: a person then publishes or rejects it.",
+        "description": "Returns the draft, full featured-image diagnostics (MIME, URL, dimensions, aspect ratio, alt text, errors, warnings), editorial, source and provenance fields, validation and compact configuration. Opening it with a key that can save takes the draft out of the automatic lane for good.",
         "parameters": [
           {
             "name": "id",

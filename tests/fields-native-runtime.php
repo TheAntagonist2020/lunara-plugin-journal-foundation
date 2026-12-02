@@ -1119,6 +1119,13 @@ foreach ( array( 'journal_primary_year', 'journal_last_ai_reviewed_at', 'journal
     native_assert( false !== strpos( $refused_notice, $schema[ $refused_name ]['label'] ), 'The screen must name the field whose value was refused: ' . $schema[ $refused_name ]['label'] . '. Got: ' . $refused_notice );
 }
 native_assert( false === strpos( $refused_notice, $schema['journal_kicker']['label'] ), 'A field that was saved must not be named as refused.' );
+// Preview saves the form and leaves the page open. The editor corrects the year on that page and saves again.
+$refuse_form[ $fields_key ]['journal_trailer_url']         = 'https://www.youtube.com/watch?v=xyz';
+$refuse_form[ $fields_key ]['journal_last_ai_reviewed_at'] = '2026-12-02 10:00';
+editor_save( $refuse_post, $refuse_form );
+$refuse_form[ $fields_key ]['journal_primary_year'] = '2027';
+editor_save( $refuse_post, $refuse_form );
+native_assert( '2027' === get_post_meta( $refuse_post, 'journal_primary_year', true ) && '' === box_notice( $refuse_post ), 'A value the editor corrected before the page was drawn again must not be reported as refused. Got: ' . box_notice( $refuse_post ) );
 // An emptied address is a real edit, and a form with no edit reports nothing.
 $clear_form = touch_controls( rendered_box_form( $refuse_post ), array( 'journal_trailer_url' ) );
 $clear_form[ $fields_key ]['journal_trailer_url'] = '';
