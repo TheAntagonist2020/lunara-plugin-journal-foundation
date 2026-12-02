@@ -6,6 +6,8 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+require_once __DIR__ . '/class-lunara-journal-fields.php';
+
 final class Lunara_Journal_Validator {
     public static function validate_post( $post_id, array $config = array() ) {
         $post = get_post( (int) $post_id );
@@ -42,17 +44,17 @@ final class Lunara_Journal_Validator {
             $warnings[] = (string) $image_warning;
         }
 
-        $deck = self::acf_value( 'journal_deck', $post->ID );
+        $deck = self::field_value( 'journal_deck', $post->ID );
         if ( '' === trim( (string) $post->post_excerpt ) && '' === trim( (string) $deck ) ) {
             $errors[] = 'Excerpt or Journal deck is required.';
         }
 
-        $seo = self::acf_value( 'journal_seo_description', $post->ID );
+        $seo = self::field_value( 'journal_seo_description', $post->ID );
         if ( '' === trim( (string) $seo ) ) {
             $errors[] = 'SEO description is required.';
         }
 
-        $sources = self::acf_value( 'journal_source_items', $post->ID );
+        $sources = self::field_value( 'journal_source_items', $post->ID );
         if ( ! self::has_source_url( $sources ) ) {
             $errors[] = 'At least one source URL is required.';
         }
@@ -88,11 +90,8 @@ final class Lunara_Journal_Validator {
         );
     }
 
-    private static function acf_value( $field, $post_id ) {
-        if ( function_exists( 'get_field' ) ) {
-            return get_field( $field, $post_id );
-        }
-        return get_post_meta( $post_id, $field, true );
+    private static function field_value( $field, $post_id ) {
+        return Lunara_Journal_Fields::get( $post_id, $field );
     }
 
     private static function has_source_url( $sources ) {

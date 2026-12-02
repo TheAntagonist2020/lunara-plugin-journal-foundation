@@ -218,11 +218,6 @@ function get_post_meta( $post_id, $key = '', $single = false ) {
     return $single ? $value : ( is_array( $value ) ? $value : array( $value ) );
 }
 function delete_post_meta( $post_id, $key ) { unset( $GLOBALS['wp_meta'][ $post_id ][ $key ] ); return true; }
-function update_field( $field, $value, $post_id ) { return update_post_meta( $post_id, $field, $value ); }
-function get_field( $field, $post_id ) {
-    $value = get_post_meta( $post_id, $field, true );
-    return 'journal_ready_for_review' === $field && 0 === $value ? false : $value;
-}
 
 function taxonomy_exists( $taxonomy ) { return in_array( $taxonomy, array( 'journal_section', 'journal_topic', 'journal_type' ), true ); }
 function term_exists( $name, $taxonomy ) {
@@ -324,14 +319,14 @@ behavior_assert( Lunara_Journal_Notion_Client::has_credentials(), 'Notion creden
 
 $ingest_match = new ReflectionMethod( 'Lunara_Journal_Ingest', 'matches' );
 $ingest_match->setAccessible( true );
-behavior_assert( true === $ingest_match->invoke( null, 0, false, 'journal_ready_for_review' ), 'Ingest readback must accept ACF false for an unchecked true_false field.' );
-behavior_assert( true === $ingest_match->invoke( null, 1, true, 'journal_bridge_locked' ), 'Ingest readback must accept ACF true for a checked true_false field.' );
+behavior_assert( true === $ingest_match->invoke( null, 0, false, 'journal_ready_for_review' ), 'Ingest readback must accept false for an unchecked yes/no field.' );
+behavior_assert( true === $ingest_match->invoke( null, 1, true, 'journal_bridge_locked' ), 'Ingest readback must accept true for a checked yes/no field.' );
 behavior_assert( false === $ingest_match->invoke( null, 0, false, 'journal_primary_year' ), 'Ingest readback must keep non-boolean fields strict.' );
 
 $source_date_normalizer = new ReflectionMethod( 'Lunara_Journal_Ingest', 'normalize_source_published_at' );
 $source_date_normalizer->setAccessible( true );
-behavior_assert( '2026-08-12 15:54:00' === $source_date_normalizer->invoke( null, 'August 12, 2026 at 03:54PM' ), 'IFTTT human-readable dates must normalize to ACF local database format.' );
-behavior_assert( '2026-08-12 15:54:00' === $source_date_normalizer->invoke( null, '2026-08-12 15:54:00' ), 'Already-normalized ACF dates must remain stable.' );
+behavior_assert( '2026-08-12 15:54:00' === $source_date_normalizer->invoke( null, 'August 12, 2026 at 03:54PM' ), 'IFTTT human-readable dates must normalize to the local database format.' );
+behavior_assert( '2026-08-12 15:54:00' === $source_date_normalizer->invoke( null, '2026-08-12 15:54:00' ), 'Already-normalized dates must remain stable.' );
 behavior_assert( '2026-08-12 15:54:00' === $source_date_normalizer->invoke( null, '2026-08-12T20:54:00+00:00' ), 'Offset publication dates must normalize to the WordPress site timezone.' );
 behavior_assert( 'not-a-date' === $source_date_normalizer->invoke( null, 'not-a-date' ), 'Invalid publication dates must remain invalid so strict readback can fail closed.' );
 behavior_assert( '' === $source_date_normalizer->invoke( null, '' ), 'Empty source publication dates must remain empty.' );
@@ -361,8 +356,8 @@ behavior_assert( 'https://images.example.com/Lilly-Wachowski-2.jpg?w=1024' === $
 
 $foundation_match = new ReflectionMethod( 'Lunara_Journal_Foundation', 'readback_values_match' );
 $foundation_match->setAccessible( true );
-behavior_assert( true === $foundation_match->invoke( null, 0, false, 'journal_ready_for_review' ), 'Conversion readback must accept ACF false for an unchecked true_false field.' );
-behavior_assert( true === $foundation_match->invoke( null, 1, true, 'journal_bridge_locked' ), 'Conversion readback must accept ACF true for a checked true_false field.' );
+behavior_assert( true === $foundation_match->invoke( null, 0, false, 'journal_ready_for_review' ), 'Conversion readback must accept false for an unchecked yes/no field.' );
+behavior_assert( true === $foundation_match->invoke( null, 1, true, 'journal_bridge_locked' ), 'Conversion readback must accept true for a checked yes/no field.' );
 behavior_assert( false === $foundation_match->invoke( null, 0, false, 'journal_primary_year' ), 'Conversion readback must keep non-boolean fields strict.' );
 
 $public_config = Lunara_Journal_Control_Plane::public_config( array(
@@ -398,14 +393,15 @@ $first_lock = 'lunara_journal_ingest_lock_' . hash( 'sha256', $payload['idempote
 behavior_assert( null === get_option( $first_lock, null ), 'Successful ingest must release its idempotency lock.' );
 behavior_assert( 'draft' === get_post_status( $first['post_id'] ), 'Ingest must persist draft status.' );
 behavior_assert( 'A canonical deck that also supplies the excerpt.' === get_post( $first['post_id'] )->post_excerpt, 'Deck must populate the canonical excerpt.' );
-behavior_assert( 'A canonical deck that also supplies the excerpt.' === get_field( 'journal_deck', $first['post_id'] ), 'Deck field must persist.' );
-behavior_assert( 'A Verified Film' === get_field( 'journal_primary_title', $first['post_id'] ), 'Primary title classification must persist.' );
-behavior_assert( '2026-08-12 15:54:00' === get_field( 'journal_source_items', $first['post_id'] )[0]['source_published_at'], 'Full ingest must persist the normalized source publication date.' );
-behavior_assert( false === get_field( 'journal_ready_for_review', $first['post_id'] ), 'Behavior harness must mirror ACF true_false readback for an unchecked field.' );
+behavior_assert( 'A canonical deck that also supplies the excerpt.' === Lunara_Journal_Fields::get( $first['post_id'], 'journal_deck' ), 'Deck field must persist.' );
+behavior_assert( 'A Verified Film' === Lunara_Journal_Fields::get( $first['post_id'], 'journal_primary_title' ), 'Primary title classification must persist.' );
+behavior_assert( '2026-08-12 15:54:00' === Lunara_Journal_Fields::get( $first['post_id'], 'journal_source_items' )[0]['source_published_at'], 'Full ingest must persist the normalized source publication date.' );
+behavior_assert( is_array( get_post_meta( $first['post_id'], 'journal_source_items', true ) ), 'Ingest must store source items as one plain array.' );
+behavior_assert( 0 === Lunara_Journal_Fields::get( $first['post_id'], 'journal_ready_for_review' ), 'A new draft must be stored as not ready for review.' );
 behavior_assert( 'run-42' === get_post_meta( $first['post_id'], '_lunara_dispatch_run_id', true ), 'Dispatch run provenance must persist.' );
 behavior_assert( false === strpos( get_post( $first['post_id'] )->post_content, 'class=' ) && false === strpos( get_post( $first['post_id'] )->post_content, 'style=' ), 'Actual ingestion must strip presentational attributes before inserting.' );
 $saved_validation = get_post_meta( $first['post_id'], '_lunara_journal_last_validation', true );
-behavior_assert( is_array( $saved_validation ) && isset( $saved_validation['checked_at'] ) && ( ! empty( $saved_validation['valid'] ) ? 'passed' : 'failed' ) === get_field( 'journal_validation_status', $first['post_id'] ), 'Validation state must come from the existing validator report, not HTML normalization.' );
+behavior_assert( is_array( $saved_validation ) && isset( $saved_validation['checked_at'] ) && ( ! empty( $saved_validation['valid'] ) ? 'passed' : 'failed' ) === Lunara_Journal_Fields::get( $first['post_id'], 'journal_validation_status' ), 'Validation state must come from the existing validator report, not HTML normalization.' );
 behavior_assert( 'test-model' === get_post_meta( $first['post_id'], '_lunara_journal_initial_model', true ), 'Sanitization must preserve the actual model.' );
 $unsafe_payload = $payload;
 $unsafe_payload['idempotency_key'] = 'unsafe-script-input';

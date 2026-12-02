@@ -19,6 +19,8 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+require_once __DIR__ . '/class-lunara-journal-fields.php';
+
 final class Lunara_Journal_Control_Tower {
     const PAGE           = 'lunara-control-tower';
     const QVAR           = 'lunara_control_tower';
@@ -96,13 +98,7 @@ final class Lunara_Journal_Control_Tower {
     }
 
     private static function field( $name, $post_id ) {
-        if ( function_exists( 'get_field' ) ) {
-            $v = get_field( $name, $post_id );
-            if ( null !== $v && '' !== $v ) {
-                return $v;
-            }
-        }
-        return get_post_meta( $post_id, $name, true );
+        return Lunara_Journal_Fields::get( $post_id, $name );
     }
 
     private static function copy_needs_cleanup( $content ) {

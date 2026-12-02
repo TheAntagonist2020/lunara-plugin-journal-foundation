@@ -33,7 +33,7 @@
           "title": { "type": "string", "description": "Approved replacement title." },
           "content": { "type": "string", "description": "Approved replacement body as publishable WordPress HTML." },
           "excerpt": { "type": "string", "description": "Approved replacement excerpt." },
-          "acf": { "type": "object", "description": "Only allowlisted Journal ACF fields are accepted.", "additionalProperties": true }
+          "acf": { "type": "object", "description": "Only allowlisted Journal fields are accepted. The key keeps its older name; the fields are plain WordPress post meta.", "additionalProperties": true }
         }
       }
     }

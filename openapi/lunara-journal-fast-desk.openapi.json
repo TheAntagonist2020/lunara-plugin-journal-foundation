@@ -37,7 +37,7 @@
           },
           "acf": {
             "type": "object",
-            "description": "Only allowlisted Journal ACF fields are accepted.",
+            "description": "Only allowlisted Journal fields are accepted. The key keeps its older name; the fields are plain WordPress post meta.",
             "additionalProperties": true
           }
         }
@@ -109,7 +109,7 @@
       "get": {
         "operationId": "openJournalWorkspace",
         "summary": "Open one complete Journal editing workspace",
-        "description": "Returns the selected draft, full featured-image diagnostics (attachment, MIME, URL, dimensions, aspect ratio, alt text, errors and warnings), required ACF/source/provenance fields, current deterministic validation, and active compact editorial configuration.",
+        "description": "Returns the selected draft, full featured-image diagnostics (attachment, MIME, URL, dimensions, aspect ratio, alt text, errors and warnings), required editorial, source and provenance fields, current deterministic validation, and active compact editorial configuration.",
         "parameters": [
           {
             "name": "id",

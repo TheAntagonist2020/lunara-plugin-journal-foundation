@@ -1,0 +1,188 @@
+/*
+ * Journal editorial box. Private admin screen only.
+ * Loaded on the Journal edit screens and nowhere else.
+ */
+
+.lunara-jmb__tabs {
+	display: none;
+	flex-wrap: wrap;
+	gap: 0.25rem;
+	margin: 0 0 1rem;
+	border-bottom: 1px solid #c3c4c7;
+}
+
+.lunara-jmb.is-enhanced .lunara-jmb__tabs {
+	display: flex;
+}
+
+.lunara-jmb__tab {
+	margin: 0 0 -1px;
+	padding: 0.5rem 0.85rem;
+	border: 1px solid transparent;
+	border-bottom: 0;
+	border-radius: 4px 4px 0 0;
+	background: transparent;
+	color: #2c3338;
+	font-size: 13px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.lunara-jmb__tab:hover {
+	color: #135e96;
+}
+
+.lunara-jmb__tab:focus-visible {
+	outline: 2px solid #2271b1;
+	outline-offset: -2px;
+}
+
+.lunara-jmb__tab.is-active {
+	border-color: #c3c4c7;
+	background: #fff;
+	color: #1d2327;
+}
+
+.lunara-jmb__panel[hidden] {
+	display: none;
+}
+
+.lunara-jmb__panel-title {
+	margin: 1.25rem 0 0.75rem;
+	font-size: 14px;
+}
+
+.lunara-jmb.is-enhanced .lunara-jmb__panel-title {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	white-space: nowrap;
+}
+
+.lunara-jmb__fields {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 1rem 1.25rem;
+}
+
+.lunara-jmb__field {
+	min-width: 0;
+}
+
+.lunara-jmb__field--textarea,
+.lunara-jmb__field--sources {
+	grid-column: 1 / -1;
+}
+
+.lunara-jmb__label {
+	display: block;
+	margin-bottom: 0.3rem;
+	font-weight: 600;
+}
+
+.lunara-jmb__check {
+	font-weight: 600;
+}
+
+.lunara-jmb__field .description {
+	margin: 0.3rem 0 0;
+}
+
+.lunara-jmb__badge {
+	margin-left: 0.35rem;
+	padding: 0.05rem 0.4rem;
+	border-radius: 3px;
+	background: #f0f0f1;
+	color: #50575e;
+	font-size: 11px;
+	font-weight: 400;
+}
+
+.lunara-jmb__readonly {
+	margin: 0;
+	padding: 0.45rem 0.6rem;
+	border: 1px solid #dcdcde;
+	border-radius: 4px;
+	background: #f6f7f7;
+	color: #2c3338;
+	overflow-wrap: anywhere;
+}
+
+.lunara-jmb__readonly--block {
+	max-height: 16rem;
+	overflow: auto;
+	white-space: pre-wrap;
+	font-size: 12px;
+}
+
+.lunara-jmb__readonly--empty {
+	color: #646970;
+}
+
+.lunara-jmb__source-rows {
+	display: grid;
+	gap: 1rem;
+	margin-top: 0.75rem;
+}
+
+.lunara-jmb__source {
+	margin: 0;
+	padding: 0.85rem 1rem 1rem;
+	border: 1px solid #c3c4c7;
+	border-radius: 4px;
+	background: #fff;
+}
+
+.lunara-jmb__source legend {
+	padding: 0 0.35rem;
+	font-weight: 600;
+}
+
+.lunara-jmb__source-grid {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 0.75rem 1rem;
+	margin-bottom: 0.75rem;
+}
+
+.lunara-jmb__source-field--source_headline,
+.lunara-jmb__source-field--source_url {
+	grid-column: span 2;
+}
+
+.lunara-jmb__source-field--source_excerpt {
+	grid-column: 1 / -1;
+}
+
+.lunara-jmb__source-actions {
+	margin: 0.75rem 0 0;
+}
+
+.lunara-jmb__provenance {
+	margin: 0;
+}
+
+.lunara-jmb__provenance dt {
+	margin-top: 0.6rem;
+	font-weight: 600;
+}
+
+.lunara-jmb__provenance dd {
+	margin: 0.15rem 0 0;
+	overflow-wrap: anywhere;
+}
+
+@media (max-width: 782px) {
+	.lunara-jmb__fields,
+	.lunara-jmb__source-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.lunara-jmb__source-field--source_headline,
+	.lunara-jmb__source-field--source_url {
+		grid-column: auto;
+	}
+}

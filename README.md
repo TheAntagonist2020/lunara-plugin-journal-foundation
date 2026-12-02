@@ -2,7 +2,28 @@
 
 Version: 1.4.0
 
-The Foundation owns the `journal` content model, ACF fields, versioned WordPress Control Plane, draft-first scope-gated security, provenance, validation, and the Fast Journal Desk used by the private LUNARA GPT.
+The Foundation owns the `journal` content model, its native editorial fields and editor box, the versioned WordPress Control Plane, draft-first scope-gated security, provenance, validation, and the Fast Journal Desk used by the private LUNARA GPT. It needs no other plugin to run.
+
+## Native Journal fields, no field plugin (1.6.0)
+
+Foundation could not be activated. Its header named ACF Pro as a required plugin, and WordPress refuses to activate a plugin while a required plugin is inactive. Dispatch does not run without Foundation, so no Journal draft was filed. 1.6.0 removes that dependency for good.
+
+- **No required plugin.** The `Requires Plugins` header is gone. The plugin registers no field group and hooks no field-plugin action. It never calls `get_field()` or `update_field()`.
+- **One field layer.** `Lunara_Journal_Fields` holds the schema of the 40 Journal fields: name, label, type, choices, read-only flag and tab. `Lunara_Journal_Fields::get( $post_id, $name )` and `::set( $post_id, $name, $value )` use post meta only. Every reader and writer in the plugin goes through them.
+- **Existing entries stay readable. Nothing is migrated in bulk.** Scalar fields keep their meta keys and values. Source items have two stored shapes. Older entries hold a row count in `journal_source_items` plus one meta row per sub-field (`journal_source_items_0_source_url` and so on). Newer entries hold one array. `get()` returns the same list of rows for both. `set()` writes one array and deletes that entry's old rows and their `_journal_source_items*` reference rows. An entry changes shape only when its sources are next written.
+- **This is one-way.** Sources stored as an array cannot be read by the old ACF repeater. Do not re-enable that field group.
+- **Native editor box.** The Classic Editor shows *LUNARA FILM Journal Editorial Control* with the same seven tabs: Editorial, Sources, Film Context, Dispatch / ChatGPT, SEO / Social, Image, Validation. Server-owned fields are shown as read-only text. Validation Status is now read-only too, because only the validator writes it. Sources are up to six rows with Add Source and Remove source. A side box shows the Control Plane provenance.
+- **The box saves only its own form.** The bridge, the Journal Desk and the delivery worker also save Journal entries, with no form. The save handler returns unless its own nonce was posted, then checks the nonce, the `edit_post` capability, autosaves and revisions. A save with unchanged values writes nothing.
+- **Primary section.** Choosing a Primary Journal Section sets the Journal Section term to it. When the select is left alone, the field follows the Journal Sections box. The term and the `journal_primary_section` meta always agree.
+- **Field map key.** Ingest and the bridge accept the field map as `fields`. The older key `acf` is still accepted, and `fields` wins when both name a field. Responses keep the `acf` key so existing clients keep working. The schema route adds `writable_fields`.
+- **Health.** `GET /dispatch/health` adds `fields_native: true`. `acf_available` stays for older clients and reports whether `get_field()` exists. Nothing depends on it.
+- **Public model unchanged.** Journal keeps tags (`post_tag`), keeps `/journal/feed/` and keeps comment support, as under the theme's own registration. Activation adds only `journal_section` and `journal_topic`. Support for the raw custom fields box is dropped, and the box is removed from the Journal screen. The fields are registered with `register_post_meta()` (edit capability required) and are not added to the core REST `meta` object. The plugin's own routes serve them.
+- **Two copies.** If a second copy of the plugin sits in another folder, it does not load. An admin notice names both folders. The main class is declared conditionally so this also holds when OPcache has the second copy cached. Delete the stale folder (`lunara-plugin-journal-foundation-main`) from the server all the same: the folder that sorts first is the copy that runs.
+- **Deactivation** now clears every cron hook the plugin schedules: `lunara_journal_dispatch_scan`, `lunara_journal_cadence_tick`, `lunara_journal_delivery_tick`, `lunara_journal_delivery_due`, `lunara_journal_notion_sync` and `lunara_journal_automation_send_event`.
+
+A pending delivery approval covers one exact saved revision. Rewriting an entry's source list changes that revision, so the approval lapses and the entry needs approving again.
+
+Contracts: `tests/fields-native-runtime.php` boots the plugin with every field-plugin function replaced by a tripwire that throws. `tests/journal-meta-box-ui.test.cjs` covers the tabs and the source rows. `tests/release-contract.php` reads the plugin header the way WordPress does and requires that no plugin dependency is declared. CI now also runs `tests/cadence-runtime.php`.
 
 ## Dalton's voice, one story at a time (1.4.0)
 
@@ -112,7 +133,7 @@ Existing ChatGPT keys automatically receive the `run_dispatch` scope when the pr
 
 ## IFTTT Pro+ Journal Automation
 
-Foundation 1.2.12 keeps the dedicated `ifttt_operator` profile and private Automation Inbox. IFTTT is transport only: Foundation authenticates each request, deduplicates event IDs, stores a bounded audit history, and keeps WordPress authoritative. The profile may call only the server-enforced draft ingest in addition to its existing capture, run, and notification actions; it still has no read, update, validation, audit, conversion, schema, publication, deletion, or wildcard authority. Draft ingest queues the existing guarded image sideload when an external transport supplies `journal_image_source_url`, so a private draft can receive its source image without media-library or publication authority. Human-readable Feedly publication dates are normalized to the site's ACF database format before strict readback verification. Long unstructured draft copy gains editable paragraph markup without changing its words, and capped WordPress source images request a 1920px derivative while retaining the original provenance URL.
+Foundation 1.2.12 keeps the dedicated `ifttt_operator` profile and private Automation Inbox. IFTTT is transport only: Foundation authenticates each request, deduplicates event IDs, stores a bounded audit history, and keeps WordPress authoritative. The profile may call only the server-enforced draft ingest in addition to its existing capture, run, and notification actions; it still has no read, update, validation, audit, conversion, schema, publication, deletion, or wildcard authority. Draft ingest queues the existing guarded image sideload when an external transport supplies `journal_image_source_url`, so a private draft can receive its source image without media-library or publication authority. Human-readable Feedly publication dates are normalized to the site's database format before strict readback verification. Long unstructured draft copy gains editable paragraph markup without changing its words, and capped WordPress source images request a 1920px derivative while retaining the original provenance URL.
 
 Supported first-release workflows:
 
@@ -153,7 +174,7 @@ Authentication is header-only. Send access keys with `Authorization: Bearer <tok
 ## Dependencies
 
 - WordPress 6.4 or newer.
-- ACF Pro for the fully editable Journal field interface.
+- No field plugin. The Journal fields and their editor box are native since 1.6.0. ACF, free or Pro, is not used and may stay inactive.
 - Lunara Dispatch 3.2.5 or newer for Foundation 1.2.13 automated OpenAI collection, cost-safe Responses API requests, source-packet fallback, and complete Hub telemetry.
 - Journal protocol 1.x compatibility between Foundation and Dispatch.
 
