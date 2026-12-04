@@ -76,22 +76,6 @@ if ( ! defined( 'LUNARA_JOURNAL_FOUNDATION_FILE' ) ) {
     define( 'LUNARA_JOURNAL_FOUNDATION_FILE', __FILE__ );
 }
 
-// Dispatch is part of this plugin. A copy of the retired standalone Dispatch
-// plugin that is still active loads before this file (WordPress loads active
-// plugins in path order) and has already declared the same classes. This
-// plugin then leaves its own Dispatch code unloaded for the request, works
-// with that copy as Journal Foundation always did, and asks the administrator
-// to deactivate it (render_dependency_notice()).
-if ( ! defined( 'LUNARA_JOURNAL_BUNDLED_DISPATCH' ) ) {
-    define( 'LUNARA_JOURNAL_BUNDLED_DISPATCH', ! defined( 'LUNARA_DISPATCH_VERSION' ) && ! class_exists( 'Lunara_Dispatch_Plugin', false ) );
-}
-if ( LUNARA_JOURNAL_BUNDLED_DISPATCH ) {
-    define( 'LUNARA_DISPATCH_VERSION', LUNARA_JOURNAL_FOUNDATION_VERSION );
-    define( 'LUNARA_DISPATCH_FILE', __FILE__ );
-    define( 'LUNARA_DISPATCH_DIR', plugin_dir_path( __FILE__ ) . 'includes/dispatch/' );
-    define( 'LUNARA_DISPATCH_URL', plugin_dir_url( __FILE__ ) . 'assets/dispatch/' );
-}
-
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-protocol.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-fields.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-voice-exemplars.php';
@@ -278,6 +262,60 @@ final class Lunara_Journal_Foundation {
             wp_unschedule_hook( $hook );
         }
         flush_rewrite_rules();
+    }
+
+    /** Select a single Dispatch runtime once all active plugin files are present. */
+    public static function load_dispatch() {
+        if ( ! defined( 'LUNARA_JOURNAL_BUNDLED_DISPATCH' ) ) {
+            define( 'LUNARA_JOURNAL_BUNDLED_DISPATCH', ! defined( 'LUNARA_DISPATCH_VERSION' ) && ! class_exists( 'Lunara_Dispatch_Plugin', false ) );
+        }
+        if ( ! LUNARA_JOURNAL_BUNDLED_DISPATCH || defined( 'LUNARA_DISPATCH_FILE' ) ) {
+            return;
+        }
+        define( 'LUNARA_DISPATCH_VERSION', LUNARA_JOURNAL_FOUNDATION_VERSION );
+        define( 'LUNARA_DISPATCH_FILE', __FILE__ );
+        define( 'LUNARA_DISPATCH_DIR', plugin_dir_path( __FILE__ ) . 'includes/dispatch/' );
+        define( 'LUNARA_DISPATCH_URL', plugin_dir_url( __FILE__ ) . 'assets/dispatch/' );
+
+        require_once LUNARA_DISPATCH_DIR . 'class-control-plane-client.php';
+        require_once LUNARA_DISPATCH_DIR . 'class-publish-gate.php';
+        require_once LUNARA_DISPATCH_DIR . 'class-health.php';
+        require_once LUNARA_DISPATCH_DIR . 'class-journal-ingest-bridge.php';
+        require_once LUNARA_DISPATCH_DIR . 'class-prompts.php';
+        require_once LUNARA_DISPATCH_DIR . 'class-sources.php';
+        require_once LUNARA_DISPATCH_DIR . 'class-blocks.php';
+        require_once LUNARA_DISPATCH_DIR . 'class-cadence.php';
+        require_once LUNARA_DISPATCH_DIR . 'class-plugin.php';
+        require_once LUNARA_DISPATCH_DIR . 'class-pitches.php';
+        require_once LUNARA_DISPATCH_DIR . 'class-site-studio.php';
+        if ( is_admin() ) {
+            require_once LUNARA_DISPATCH_DIR . 'class-admin.php';
+        }
+
+        register_activation_hook( __FILE__, array( 'Lunara_Dispatch_Plugin', 'on_activate' ) );
+        register_deactivation_hook( __FILE__, array( 'Lunara_Dispatch_Plugin', 'on_deactivate' ) );
+
+        add_action( 'plugins_loaded', array( 'Lunara_Dispatch_Plugin', 'instance' ) );
+        add_filter( 'validate_plugin_requirements', array( __CLASS__, 'check_dispatch_activation' ), 10, 2 );
+        Lunara_Dispatch_Pitches::bootstrap();
+        Lunara_Dispatch_Health::bootstrap();
+    }
+
+    /** WordPress 6.9+ checks requirements before including a plugin for activation. */
+    public static function check_dispatch_activation( $result, $plugin ) {
+        if ( true !== $result ) {
+            return $result;
+        }
+        // The installed folder or entry filename can change. WordPress has
+        // already validated the path, so read the standalone plugin's own header.
+        $headers = get_file_data( WP_PLUGIN_DIR . '/' . $plugin, array( 'domain' => 'Text Domain' ) );
+        if ( 'lunara-dispatch' === $headers['domain'] ) {
+            return new WP_Error(
+                'lunara_journal_dispatch_already_bundled',
+                'Lunara Film Journal already runs Dispatch. Leave the separate Lunara Film Dispatch Automation plugin inactive.'
+            );
+        }
+        return $result;
     }
 
     /**
@@ -2545,29 +2583,11 @@ register_activation_hook( __FILE__, array( 'Lunara_Journal_Control_Plane', 'acti
 register_activation_hook( __FILE__, array( 'Lunara_Journal_Autopublish', 'activate' ) );
 register_deactivation_hook( __FILE__, array( 'Lunara_Journal_Foundation', 'deactivate' ) );
 
-// Dispatch loads after the Journal classes it reads its runtime from, and its
-// activation follows the Control Plane's so the first schedule comes from the
-// active configuration.
-if ( LUNARA_JOURNAL_BUNDLED_DISPATCH ) {
-    require_once LUNARA_DISPATCH_DIR . 'class-control-plane-client.php';
-    require_once LUNARA_DISPATCH_DIR . 'class-publish-gate.php';
-    require_once LUNARA_DISPATCH_DIR . 'class-health.php';
-    require_once LUNARA_DISPATCH_DIR . 'class-journal-ingest-bridge.php';
-    require_once LUNARA_DISPATCH_DIR . 'class-prompts.php';
-    require_once LUNARA_DISPATCH_DIR . 'class-sources.php';
-    require_once LUNARA_DISPATCH_DIR . 'class-blocks.php';
-    require_once LUNARA_DISPATCH_DIR . 'class-cadence.php';
-    require_once LUNARA_DISPATCH_DIR . 'class-plugin.php';
-    require_once LUNARA_DISPATCH_DIR . 'class-pitches.php';
-    require_once LUNARA_DISPATCH_DIR . 'class-site-studio.php';
-    if ( is_admin() ) {
-        require_once LUNARA_DISPATCH_DIR . 'class-admin.php';
-    }
-
-    register_activation_hook( __FILE__, array( 'Lunara_Dispatch_Plugin', 'on_activate' ) );
-    register_deactivation_hook( __FILE__, array( 'Lunara_Dispatch_Plugin', 'on_deactivate' ) );
-
-    add_action( 'plugins_loaded', array( 'Lunara_Dispatch_Plugin', 'instance' ) );
-    Lunara_Dispatch_Pitches::bootstrap();
-    Lunara_Dispatch_Health::bootstrap();
+// Normal loads can see a network plugin or a differently named folder first.
+// During activation WordPress has already fired plugins_loaded, so register
+// the bundled activation callback immediately, after the Control Plane's.
+if ( did_action( 'plugins_loaded' ) ) {
+    Lunara_Journal_Foundation::load_dispatch();
+} else {
+    add_action( 'plugins_loaded', array( 'Lunara_Journal_Foundation', 'load_dispatch' ), PHP_INT_MIN );
 }

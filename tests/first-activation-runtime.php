@@ -57,6 +57,7 @@ function add_filter( $tag, $callback, $priority = 10, $accepted_args = 1 ) {
 	$GLOBALS['fa_hooks'][ $tag ][ $priority ][] = array( $callback, $accepted_args );
 	return true;
 }
+function did_action( $tag ) { return 'plugins_loaded' === $tag ? 1 : 0; }
 function add_action( $tag, $callback, $priority = 10, $accepted_args = 1 ) {
 	return add_filter( $tag, $callback, $priority, $accepted_args );
 }

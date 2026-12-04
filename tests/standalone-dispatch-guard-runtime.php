@@ -3,8 +3,8 @@
  * The retired standalone Dispatch plugin beside the unified Journal plugin.
  *
  * Until 4.0.0 Dispatch was its own plugin. On a site where that copy is still
- * active, WordPress loads it first and it declares the Dispatch classes. This
- * runs the real bootstrap in that state: the Journal plugin must load without
+ * active, it declares the Dispatch classes. This runs the real Journal
+ * bootstrap in both load orders. The Journal plugin must load without
  * declaring them again, must leave the standalone copy in charge of its own
  * schedule, and must tell the administrator to deactivate it.
  *
@@ -29,6 +29,10 @@ function guard_check( $condition, $message ) {
 	}
 }
 
+// WordPress loads every active plugin file before firing plugins_loaded.
+function did_action( $tag ) {
+	return 'plugins_loaded' === $tag && ! empty( $GLOBALS['guard_plugins_loaded'] ) ? 1 : 0;
+}
 function add_filter( $tag, $callback, $priority = 10, $accepted_args = 1 ) {
 	unset( $priority, $accepted_args );
 	$GLOBALS['guard_hooks'][ $tag ][] = $callback;
@@ -63,22 +67,34 @@ function esc_html( $value ) {
 // ACF Pro is present, so the only notice left is the one under test.
 function acf_add_local_field_group() {}
 
-// What the standalone plugin (3.4.7) has already declared when WordPress
-// reaches the Journal plugin.
-define( 'LUNARA_DISPATCH_VERSION', '3.4.7' );
-class Lunara_Dispatch_Plugin {
-	const CRON_HOOK = 'lunara_dispatch_scheduled';
-	public static function instance() {
-		return new self();
+// These classes are declared only when the standalone plugin file runs.
+function guard_load_standalone() {
+	define( 'LUNARA_DISPATCH_VERSION', '3.4.7' );
+	class Lunara_Dispatch_Plugin {
+		const CRON_HOOK = 'lunara_dispatch_scheduled';
+		public static function instance() {
+			return new self();
+		}
 	}
-}
-final class Lunara_Dispatch_Control_Plane_Client {
-	public static function supports_protocol( $version ) {
-		return is_string( $version ) && 0 === strpos( $version, '1.' );
+	final class Lunara_Dispatch_Control_Plane_Client {
+		public static function supports_protocol( $version ) {
+			return is_string( $version ) && 0 === strpos( $version, '1.' );
+		}
 	}
 }
 
+$guard_journal_first = ( $argv[1] ?? '' ) === 'journal-first';
+if ( ! $guard_journal_first ) {
+	guard_load_standalone();
+}
 require dirname( __DIR__ ) . '/lunara-journal-foundation.php';
+if ( $guard_journal_first ) {
+	guard_load_standalone();
+}
+$GLOBALS['guard_plugins_loaded'] = true;
+foreach ( $GLOBALS['guard_hooks']['plugins_loaded'] ?? array() as $guard_callback ) {
+	call_user_func( $guard_callback );
+}
 
 guard_check( false === LUNARA_JOURNAL_BUNDLED_DISPATCH && ! Lunara_Journal_Foundation::dispatch_is_bundled(), 'the plugin loaded its own Dispatch beside an active standalone copy' );
 guard_check( '3.4.7' === LUNARA_DISPATCH_VERSION, 'the standalone copy no longer reports its own version' );
@@ -116,4 +132,8 @@ if ( $GLOBALS['guard_failures'] ) {
 	exit( 1 );
 }
 
-echo 'Standalone Dispatch guard passed: ' . $GLOBALS['guard_checks'] . " checks.\n";
+echo ( $guard_journal_first ? 'Journal first' : 'Standalone Dispatch first' ) . ' passed ' . $GLOBALS['guard_checks'] . " checks.\n";
+if ( ! $guard_journal_first ) {
+	passthru( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( __FILE__ ) . ' journal-first', $guard_status );
+	exit( $guard_status );
+}
