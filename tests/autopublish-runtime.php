@@ -154,6 +154,7 @@ class WP_Query {
 class Harness_Stop extends RuntimeException {}
 
 // Hooks. apply_filters() and do_action() both run the registered callbacks.
+function did_action( $tag ) { return 'plugins_loaded' === $tag ? 1 : 0; }
 function add_action( $tag, $callback, $priority = 10, $accepted_args = 1 ) { return add_filter( $tag, $callback, $priority, $accepted_args ); }
 function add_filter( $tag, $callback, $priority = 10, $accepted_args = 1 ) {
     $GLOBALS['wp_filters'][ $tag ][ $priority ][] = array( $callback, $accepted_args );

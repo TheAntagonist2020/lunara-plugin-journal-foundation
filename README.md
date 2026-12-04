@@ -19,9 +19,11 @@ The release notes of the standalone Dispatch plugin through 3.5.0 are in [`docs/
 ### Moving a site from two plugins to one
 
 1. Deploy this plugin (4.0.0 or newer) and make sure it is active.
-2. If the separate **Lunara Film Dispatch Automation** plugin is still active, nothing breaks: WordPress loads it first, this plugin leaves its own Dispatch unloaded for that request, and a notice in wp-admin says to deactivate the separate plugin.
+2. If the separate **Lunara Film Dispatch Automation** plugin is still active, the Journal uses that copy of Dispatch and shows a notice in wp-admin. This works in either plugin load order, including when one plugin is network-active.
 3. Deactivate and delete the separate Dispatch plugin. It has no uninstall routine, so its settings, provider keys, sources and run history stay in place. Its deactivation clears the Dispatch schedule; this plugin puts the schedule back on the next page load.
 4. Remove the deployment connection of the retired `lunara-plugin-dispatch` repository so it cannot be deployed again.
+
+Leave the retired plugin inactive once Journal supplies Dispatch. On WordPress 6.9 and later, attempting to activate it again returns a message before WordPress loads the file. On WordPress 6.4–6.8 the activation API has no requirements filter. Trying to activate that old plugin after Journal can fail with a duplicate class error. To roll back to the two-plugin versions, deactivate the unified Journal first, then restore the earlier Journal Foundation and Dispatch plugins.
 
 Do not activate the separate Dispatch plugin while this plugin is active with its own Dispatch loaded. WordPress stops that activation because both declare the same classes.
 

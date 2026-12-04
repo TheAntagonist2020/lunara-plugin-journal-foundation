@@ -5,6 +5,7 @@
  */
 
 define( 'ABSPATH', __DIR__ . '/' );
+define( 'WP_PLUGIN_DIR', __DIR__ );
 define( 'MINUTE_IN_SECONDS', 60 );
 define( 'HOUR_IN_SECONDS', 3600 );
 define( 'DAY_IN_SECONDS', 86400 );
@@ -120,6 +121,7 @@ class WPDB_Stub {
 }
 $GLOBALS['wpdb'] = new WPDB_Stub();
 
+function did_action( $tag ) { return 'plugins_loaded' === $tag && ! empty( $GLOBALS['wp_plugins_loaded'] ) ? 1 : 0; }
 function add_action( $tag, $callback, $priority = 10, $accepted_args = 1 ) { return add_filter( $tag, $callback, $priority, $accepted_args ); }
 function add_filter( $tag, $callback, $priority = 10, $accepted_args = 1 ) {
     $GLOBALS['wp_filters'][ $tag ][ $priority ][] = array( $callback, $accepted_args );
@@ -145,6 +147,13 @@ function register_deactivation_hook( $file, $callback ) { $GLOBALS['wp_deactivat
 function plugin_dir_path( $file ) { return dirname( $file ) . DIRECTORY_SEPARATOR; }
 function plugin_dir_url( $file ) { return 'https://example.com/wp-content/plugins/' . basename( dirname( $file ) ) . '/'; }
 function is_admin() { return false; }
+function get_file_data( $file, $headers ) {
+    $domains = array(
+        WP_PLUGIN_DIR . '/renamed-folder/worker.php' => 'lunara-dispatch',
+        WP_PLUGIN_DIR . '/other/lunara-dispatch.php' => 'another-plugin',
+    );
+    return array( 'domain' => 'Text Domain' === $headers['domain'] ? ( $domains[ $file ] ?? '' ) : '' );
+}
 function remove_accents( $value ) { return (string) $value; }
 function esc_url( $value ) { return esc_url_raw( $value ); }
 function esc_html( $value ) { return htmlspecialchars( (string) $value, ENT_QUOTES, 'UTF-8' ); }
@@ -272,6 +281,9 @@ $GLOBALS['wp_posts'][99] = new WP_Post( array( 'ID' => 99, 'post_type' => 'attac
 update_post_meta( 99, '_wp_attachment_image_alt', 'A film still' );
 
 require dirname( __DIR__ ) . '/lunara-journal-foundation.php';
+// WordPress has included every plugin and now reaches plugins_loaded.
+$GLOBALS['wp_plugins_loaded'] = true;
+apply_filters( 'plugins_loaded', null );
 behavior_assert( Lunara_Journal_Foundation::VERSION === LUNARA_JOURNAL_FOUNDATION_VERSION, 'Runtime and global Foundation release identity must agree.' );
 
 // One plugin: the real bootstrap loads Dispatch beside the Journal classes,
@@ -297,6 +309,12 @@ foreach ( $GLOBALS['wp_filters']['plugins_loaded'] ?? array() as $callbacks ) {
     }
 }
 behavior_assert( $dispatch_boot, 'The Dispatch worker must start on plugins_loaded.' );
+// WordPress checks this result before including an inactive plugin during activation.
+$retired = apply_filters( 'validate_plugin_requirements', true, 'renamed-folder/worker.php' );
+behavior_assert( is_wp_error( $retired ) && 'lunara_journal_dispatch_already_bundled' === $retired->get_error_code(), 'A retired standalone plugin must not enter the activation sandbox beside its bundled classes.' );
+behavior_assert( true === apply_filters( 'validate_plugin_requirements', true, 'other/lunara-dispatch.php' ), 'An unrelated plugin with a similar filename must still activate.' );
+$prior_error = new WP_Error( 'other_requirement', 'Earlier validation failed.' );
+behavior_assert( $prior_error === apply_filters( 'validate_plugin_requirements', $prior_error, 'renamed-folder/worker.php' ), 'The Journal must preserve an earlier requirements error.' );
 
 $scope_resolver = new ReflectionMethod( 'Lunara_Journal_Foundation', 'required_scope_for_request' );
 $scope_resolver->setAccessible( true );

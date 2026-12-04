@@ -148,6 +148,7 @@ $GLOBALS['wpdb'] = new WPDB_Stub();
 
 // Hooks. do_action() stays inert, as in the other harnesses. fire_hook() runs
 // the callbacks the plugin registered, for the hooks this test is about.
+function did_action( $tag ) { return 'plugins_loaded' === $tag ? 1 : 0; }
 function add_action( $tag, $callback, $priority = 10, $accepted_args = 1 ) { return add_filter( $tag, $callback, $priority, $accepted_args ); }
 function add_filter( $tag, $callback, $priority = 10, $accepted_args = 1 ) {
     $GLOBALS['wp_filters'][ $tag ][ $priority ][] = array( $callback, $accepted_args );
@@ -1266,7 +1267,7 @@ if ( extension_loaded( 'Zend OPcache' ) && function_exists( 'exec' ) ) {
     $probe = $copy_root . '/probe.php';
     file_put_contents( $probe, '<?php
 define( "ABSPATH", __DIR__ . "/" );
-function add_action() {} function add_filter() {} function do_action() {} function apply_filters( $tag, $value ) { return $value; }
+function did_action() { return 1; } function add_action() {} function add_filter() {} function do_action() {} function apply_filters( $tag, $value ) { return $value; }
 function register_activation_hook() {} function register_deactivation_hook() {}
 function plugin_dir_path( $file ) { return dirname( $file ) . DIRECTORY_SEPARATOR; }
 function plugin_dir_url( $file ) { return "https://example.com/"; } function is_admin() { return false; }
