@@ -944,16 +944,17 @@ final class Lunara_Journal_Foundation {
             return new WP_Error( 'lunara_bridge_no_status_change', 'The bridge does not accept post status changes. Publish, future, delete, and trash actions are refused.', array( 'status' => 400 ) );
         }
 
-        // The primary section also sets the Journal Section term. Refuse a
-        // value that is not a section before anything is written.
-        foreach ( array( 'acf', 'fields' ) as $map_key ) {
-            if ( ! isset( $body[ $map_key ] ) || ! is_array( $body[ $map_key ] ) || ! array_key_exists( Lunara_Journal_Fields::PRIMARY_SECTION, $body[ $map_key ] ) ) {
-                continue;
-            }
-            $section = $body[ $map_key ][ Lunara_Journal_Fields::PRIMARY_SECTION ];
-            if ( ! in_array( $section, array( null, '', 0, '0', false ), true ) && ! Lunara_Journal_Fields::is_section_term( $section ) ) {
-                return new WP_Error( 'lunara_bridge_unknown_section', 'journal_primary_section must be the ID of an existing Journal Section. Nothing was saved.', array( 'status' => 400 ) );
-            }
+        // "fields" is the current key. "acf" is the older name for the same
+        // map, and "fields" wins when both name a field. The primary section
+        // also sets the Journal Section term. Refuse a value that is not a
+        // section before anything is written.
+        $fields = array_replace(
+            isset( $body['acf'] ) && is_array( $body['acf'] ) ? $body['acf'] : array(),
+            isset( $body['fields'] ) && is_array( $body['fields'] ) ? $body['fields'] : array()
+        );
+        $section_key = Lunara_Journal_Fields::PRIMARY_SECTION;
+        if ( array_key_exists( $section_key, $fields ) && ! Lunara_Journal_Fields::is_section_selection( $fields[ $section_key ] ) ) {
+            return new WP_Error( 'lunara_bridge_unknown_section', 'journal_primary_section must be the ID of an existing Journal Section. Nothing was saved.', array( 'status' => 400 ) );
         }
 
         $update = array( 'ID' => $post->ID );
@@ -975,16 +976,12 @@ final class Lunara_Journal_Foundation {
             }
         }
 
-        // "fields" is the current key. "acf" is the older name for the same map.
-        foreach ( array( 'acf', 'fields' ) as $map_key ) {
-            if ( ! isset( $body[ $map_key ] ) || ! is_array( $body[ $map_key ] ) ) {
-                continue;
-            }
-            foreach ( $body[ $map_key ] as $field_name => $value ) {
-                if ( in_array( $field_name, self::allowed_fields(), true ) ) {
-                    self::set_field_value( $field_name, self::sanitize_field_value( $field_name, $value ), $post->ID );
-                    $edited = true;
-                }
+        foreach ( $fields as $field_name => $value ) {
+            if ( in_array( $field_name, self::allowed_fields(), true ) ) {
+                // The field layer expects slashed data, as update_post_meta() does.
+                $value = self::sanitize_field_value( $field_name, $value );
+                self::set_field_value( $field_name, wp_slash( $value ), $post->ID );
+                $edited = true;
             }
         }
 

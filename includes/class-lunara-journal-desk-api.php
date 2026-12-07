@@ -256,6 +256,10 @@ final class Lunara_Journal_Desk_API {
         if ( isset( $body['acf'] ) && array_diff( array_keys( $body['acf'] ), $editable_fields ) ) {
             return self::error( 'lunara_desk_invalid_draft', 'Only editable Journal fields may be saved.', 400 );
         }
+        $section_key = Lunara_Journal_Fields::PRIMARY_SECTION;
+        if ( isset( $body['acf'] ) && array_key_exists( $section_key, $body['acf'] ) && ! Lunara_Journal_Fields::is_section_selection( $body['acf'][ $section_key ] ) ) {
+            return self::error( 'lunara_bridge_unknown_section', 'Choose an existing Journal Section. Nothing was saved.', 400 );
+        }
         return self::with_lock( 'draft-' . absint( $request['id'] ), static function () use ( $request, $body ) {
             $post = self::check_draft_revision( $request );
             if ( is_wp_error( $post ) ) {

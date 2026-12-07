@@ -563,12 +563,15 @@ native_assert( is_array( get_post_meta( $bridge_post, 'journal_source_items', tr
 $updated = Lunara_Journal_Foundation::rest_update_draft( new WP_REST_Request( array( 'id' => $bridge_post, '_compact' => 1 ), array( 'acf' => array( 'journal_kicker' => 'Awards Season' ) ) ) );
 native_assert( ! is_wp_error( $updated ) && 'Awards Season' === Lunara_Journal_Fields::get( $bridge_post, 'journal_kicker' ), 'The bridge must still accept the field map under the older "acf" key.' );
 native_assert( 2 === Lunara_Journal_Fields::get( $bridge_post, 'journal_bridge_update_count' ), 'Each bridge update must count once.' );
+$literal_text = 'Keep the \\ and "quotes".';
+$updated = Lunara_Journal_Foundation::rest_update_draft( new WP_REST_Request( array( 'id' => $bridge_post, '_compact' => 1 ), array( 'fields' => array( 'journal_deck' => $literal_text, 'journal_source_items' => array( array_merge( $variety, array( 'source_excerpt' => $literal_text ) ) ) ) ) ) );
+native_assert( ! is_wp_error( $updated ) && $literal_text === Lunara_Journal_Fields::get( $bridge_post, 'journal_deck' ) && $literal_text === Lunara_Journal_Fields::get( $bridge_post, 'journal_source_items' )[0]['source_excerpt'], 'Bridge storage must preserve literal backslashes in scalar text and source rows.' );
 
 $ingest_payload = array(
     'idempotency_key' => 'native-fields-ingest-1',
     'title'           => 'A Native Ingest Draft',
     'content'         => '<p>' . implode( ' ', array_fill( 0, 90, 'cinema' ) ) . '</p><p>Source context and analysis.</p>',
-    'deck'            => 'A deck for the ingest draft.',
+    'deck'            => $literal_text,
     'source_items'    => array( array( 'url' => 'https://example.com/source', 'headline' => 'Source headline' ) ),
     'classification'  => array( 'section' => 'News' ),
     'acf'             => array( 'journal_kicker' => 'From the older key', 'journal_editorial_angle' => 'Only the older key carries this.' ),
@@ -576,6 +579,7 @@ $ingest_payload = array(
 );
 $ingested = Lunara_Journal_Ingest::ingest( $ingest_payload, true );
 native_assert( is_array( $ingested ) && true === $ingested['created'] && 'draft' === get_post_status( $ingested['post_id'] ), 'Ingest must file a draft with no field plugin present.' );
+native_assert( $literal_text === Lunara_Journal_Fields::get( $ingested['post_id'], 'journal_deck' ), 'Dispatch ingest must preserve literal backslashes in field text.' );
 native_assert( 'From the current key' === Lunara_Journal_Fields::get( $ingested['post_id'], 'journal_kicker' ), 'Ingest must read the field map under "fields", and "fields" wins over "acf".' );
 native_assert( 'Only the older key carries this.' === Lunara_Journal_Fields::get( $ingested['post_id'], 'journal_editorial_angle' ), 'Ingest must still read the field map under "acf".' );
 native_assert( is_array( get_post_meta( $ingested['post_id'], 'journal_source_items', true ) ) && 'https://example.com/source' === Lunara_Journal_Fields::get( $ingested['post_id'], 'journal_source_items' )[0]['source_url'], 'Ingest must store source items as one plain array.' );

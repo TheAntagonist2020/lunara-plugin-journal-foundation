@@ -304,7 +304,7 @@ final class Lunara_Journal_Ingest {
         }
 
         foreach ( $payload['fields'] as $field_name => $value ) {
-            self::set_field( $post_id, $field_name, $value );
+            self::set_field( $post_id, $field_name, wp_slash( $value ) );
         }
 
         // External draft transports such as IFTTT can provide the public

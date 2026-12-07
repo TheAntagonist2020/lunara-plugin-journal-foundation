@@ -508,6 +508,12 @@ final class Lunara_Journal_Fields {
         return taxonomy_exists( self::TAX_SECTION ) && (bool) term_exists( (int) $value, self::TAX_SECTION );
     }
 
+    /** A Journal Section ID or an explicit empty selection. */
+    public static function is_section_selection( $value ) {
+        $selection = is_scalar( $value ) ? trim( (string) $value ) : $value;
+        return in_array( $selection, array( null, '', '0' ), true ) || self::is_section_term( $selection );
+    }
+
     /**
      * Make the Journal Section term follow a new primary section.
      *

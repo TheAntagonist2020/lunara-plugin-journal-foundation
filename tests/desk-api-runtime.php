@@ -264,6 +264,12 @@ $save = Lunara_Journal_Desk_API::rest_save(desk_request(array('expected_revision
 desk_assert(!is_wp_error($save) && get_post_thumbnail_id(42)===15, 'A current administrator save must replace the featured image.');
 desk_assert(get_post_meta(15,'_wp_attachment_image_alt',true)==='A new still', 'Saved alt text must reach the featured image used by WordPress.');
 $writes=$GLOBALS['desk_writes'];
+$bad_section = Lunara_Journal_Desk_API::rest_save( desk_request( array(
+    'expected_revision' => Lunara_Journal_Desk_API::revision_for_post( 42 ),
+    'featured_media'    => 9,
+    'acf'               => array( 'journal_primary_section' => 'Not a section ID' ),
+) ) );
+desk_assert( desk_error( $bad_section, 'lunara_bridge_unknown_section' ) && $writes === $GLOBALS['desk_writes'] && 15 === get_post_thumbnail_id( 42 ), 'An invalid section must be refused before saving a replacement image.' );
 $save=Lunara_Journal_Desk_API::rest_save(desk_request(array('expected_revision'=>$rev,'featured_media'=>9)));
 desk_assert(is_wp_error($save) && $writes===$GLOBALS['desk_writes'], 'Stale image choices must be rejected before any write.');
 foreach(array(-1, '15', 999, 0) as $bad){
