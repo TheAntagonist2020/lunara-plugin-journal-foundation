@@ -436,18 +436,6 @@ final class Lunara_Journal_Fields {
         return null !== $field && 'boolean' === $field['type'];
     }
 
-    public static function mark_published( $new_status, $old_status, $post ) {
-        if ( 'publish' !== $new_status || $new_status === $old_status || self::POST_TYPE !== $post->post_type ) {
-            return;
-        }
-
-        $post_id = (int) $post->ID;
-        self::set( $post_id, 'journal_status', 'published' );
-        if ( in_array( self::get( $post_id, 'journal_ready_for_review' ), array( true, 1, '1', 'true', 'yes', 'on' ), true ) ) {
-            self::set( $post_id, 'journal_ready_for_review', 0 );
-        }
-    }
-
     /**
      * Read one field from post meta.
      *

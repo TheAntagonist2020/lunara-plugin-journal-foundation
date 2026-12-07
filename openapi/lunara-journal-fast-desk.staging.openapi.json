@@ -3,7 +3,7 @@
   "info": {
     "title": "LUNARA FILM Fast Journal Desk - Staging",
     "description": "Staging-only private editorial desk for LUNARA FILM Journal. Replace the stagingHost server variable before importing this schema. Publishing is disabled by default and the standard ChatGPT editor key has no publish scope.",
-    "version": "1.4.0"
+    "version": "1.7.0"
   },
   "servers": [
     {
@@ -76,7 +76,7 @@
           "required": true,
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DraftUpdate" } } }
         },
-        "responses": { "200": { "description": "Saved draft and validation result." } }
+        "responses": { "200": { "description": "Saved draft and validation result." }, "400": { "description": "The request asked for a post status change, or journal_primary_section is not the ID of an existing Journal Section. Nothing was saved." } }
       }
     },
     "/journal/desk/run-dispatch": {
@@ -131,8 +131,17 @@
           "200": { "description": "Published." },
           "400": { "description": "Confirmation missing." },
           "403": { "description": "Credential or Control Plane publishing permission missing." },
-          "409": { "description": "Validation failed." }
+          "409": { "description": "Validation failed, or the entry is rejected, on hold, quarantined or still a source packet, or a publish guard kept it as a draft." }
         }
+      }
+    },
+    "/journal/pulse": {
+      "get": {
+        "operationId": "getJournalPulse",
+        "summary": "Read the public Journal pulse",
+        "description": "Public and read-only. Reports the automatic publication mode, today's count against the cap, the last and next allowed publication times, and the last decision as codes. Cached for 60 seconds.",
+        "security": [],
+        "responses": { "200": { "description": "The pulse: numbers, times and codes only." } }
       }
     }
   }

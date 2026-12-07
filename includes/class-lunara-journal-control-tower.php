@@ -76,6 +76,10 @@ final class Lunara_Journal_Control_Tower {
         echo '<div class="wrap" style="margin-right:20px">';
         echo '<h1 class="screen-reader-text">Journal Control Tower</h1>';
         echo '<p style="margin:8px 0 12px;color:#646970">Live from the database on load. Also available at <a href="' . esc_url( $url ) . '" target="_blank" rel="noopener">' . esc_html( $url ) . '</a></p>';
+        // The owner's switch for the automatic lane. It checks manage_options itself.
+        if ( class_exists( 'Lunara_Journal_Autopublish' ) ) {
+            Lunara_Journal_Autopublish::render_admin_section();
+        }
         echo '<iframe title="Journal Control Tower" style="width:100%;min-height:calc(100vh - 170px);border:1px solid #dcdcde;border-radius:10px;background:#0b0d12" srcdoc="' . esc_attr( $doc ) . '"></iframe>';
         echo '</div>';
     }
@@ -101,7 +105,8 @@ final class Lunara_Journal_Control_Tower {
         return Lunara_Journal_Fields::get( $post_id, $name );
     }
 
-    private static function copy_needs_cleanup( $content ) {
+    /** The copy still starts with model working notes, or holds a code fence. */
+    public static function copy_needs_cleanup( $content ) {
         if ( false !== strpos( (string) $content, '```' ) ) {
             return true;
         }
@@ -190,6 +195,7 @@ final class Lunara_Journal_Control_Tower {
             'cleanup'    => $cleanup,
             'validated'  => $validated,
             'generated'  => current_time( 'Y-m-d H:i' ) . ' ' . wp_timezone_string(),
+            'autopublish' => class_exists( 'Lunara_Journal_Autopublish' ) ? Lunara_Journal_Autopublish::status_payload() : null,
         );
     }
 
@@ -256,10 +262,29 @@ final class Lunara_Journal_Control_Tower {
         $html .= '<section><p class="eyebrow">The line, end to end</p><h2>Pulled &rarr; Image &rarr; Copy &rarr; Review &rarr; Validate &rarr; Posted</h2><div class="pipe">' . $pipe . '</div></section>';
         $html .= '<section><p class="eyebrow">Triage &middot; freshest drafts</p><h2>What is on the desk right now</h2><div class="board">' . $cards . '</div></section>';
         $html .= '<section><p class="eyebrow">Why the queue won\'t move</p><h2>Blockers in the current sample</h2><div class="diag">' . $diag . '</div></section>';
+        $html .= self::autopublish_section( isset( $d['autopublish'] ) && is_array( $d['autopublish'] ) ? $d['autopublish'] : null );
         $html .= '</main>';
         $html .= '<footer><div class="wrap">This page reads your WordPress database live every time it loads &mdash; no snapshot, no refresh, no external service. Generated ' . esc_html( $d['generated'] ) . '. &middot; Lunara Film Journal Foundation.</div></footer>';
         $html .= '</body></html>';
         return $html;
+    }
+
+    /** The automatic lane, read-only: mode, today's count, and why nothing is going out. */
+    private static function autopublish_section( $lane ) {
+        if ( null === $lane ) {
+            return '';
+        }
+        $modes = array( 'off' => 'Off', 'dry-run' => 'Dry run', 'on' => 'On' );
+        $mode  = isset( $modes[ $lane['mode'] ] ) ? $modes[ $lane['mode'] ] : 'Dry run';
+        $lines = '';
+        foreach ( isset( $lane['why'] ) && is_array( $lane['why'] ) ? $lane['why'] : array() as $line ) {
+            $lines .= '<div class="card"><div class="meta">' . esc_html( (string) $line ) . '</div></div>';
+        }
+        $tiles  = self::tile( 'on' === $lane['mode'] ? 'good' : 'warn', 'Automatic publication', esc_html( $mode ), 'changed in wp-admin, Control Tower' );
+        $tiles .= self::tile( 'info', 'Published today', (int) $lane['published_today'] . ' / ' . (int) $lane['daily_cap'], 'every publish path counts' );
+        $tiles .= self::tile( (int) $lane['eligible_now'] > 0 ? 'good' : 'crit', 'Eligible drafts', number_format_i18n( (int) $lane['eligible_now'] ), 'passed every check' );
+        $tiles .= self::tile( 'info', 'Floor ID', null === $lane['floor_id'] ? '&mdash;' : (int) $lane['floor_id'], 'older drafts never qualify' );
+        return '<section><p class="eyebrow">The automatic lane</p><h2>Why nothing published</h2><div class="tiles">' . $tiles . '</div><div class="board" style="margin-top:12px">' . $lines . '</div></section>';
     }
 
     private static function tile( $cls, $cap, $big, $foot ) {

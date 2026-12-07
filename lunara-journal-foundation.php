@@ -2,7 +2,7 @@
 /**
  * Plugin Name: LUNARA FILM Journal Foundation
  * Description: Registers the LUNARA FILM Journal content model, its native editorial fields and editor box, the draft-first scope-gated bridge, the authoritative Control Plane, and the Fast Journal Desk for Dispatch and ChatGPT. It needs no other plugin to run.
- * Version: 1.6.0
+ * Version: 1.7.0
  * Author: LUNARA FILM
  * Requires at least: 6.4
  * Requires PHP: 7.4
@@ -64,7 +64,7 @@ if (
 }
 
 if ( ! defined( 'LUNARA_JOURNAL_FOUNDATION_VERSION' ) ) {
-    define( 'LUNARA_JOURNAL_FOUNDATION_VERSION', '1.6.0' );
+    define( 'LUNARA_JOURNAL_FOUNDATION_VERSION', '1.7.0' );
 }
 if ( ! defined( 'LUNARA_JOURNAL_FOUNDATION_FILE' ) ) {
     define( 'LUNARA_JOURNAL_FOUNDATION_FILE', __FILE__ );
@@ -91,6 +91,7 @@ require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-desk-a
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-story-wire.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-publishing.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-cadence.php';
+require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-autopublish.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-desk-rewriter.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-desk-app.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-automation.php';
@@ -194,7 +195,6 @@ final class Lunara_Journal_Foundation {
         add_action( 'admin_post_lunara_journal_revoke_access_key', array( __CLASS__, 'admin_revoke_access_key' ) );
         add_action( 'save_post_post', array( __CLASS__, 'maybe_convert_dispatch_post_on_save' ), 50, 3 );
         add_action( self::CRON_HOOK, array( __CLASS__, 'cron_scan_dispatch_posts' ) );
-        add_action( 'transition_post_status', array( 'Lunara_Journal_Fields', 'mark_published' ), 10, 3 );
         add_action( 'manage_' . self::POST_TYPE . '_posts_columns', array( __CLASS__, 'admin_columns' ) );
         add_action( 'manage_' . self::POST_TYPE . '_posts_custom_column', array( __CLASS__, 'admin_column_content' ), 10, 2 );
     }
@@ -778,6 +778,20 @@ final class Lunara_Journal_Foundation {
         return 'read';
     }
 
+    /**
+     * Whether the caller of this request could also save this draft: a
+     * WordPress user who may edit it, or an access key with the update scope.
+     *
+     * @param int $post_id Journal post ID.
+     * @return bool
+     */
+    public static function caller_may_save_draft( $post_id ) {
+        if ( is_user_logged_in() ) {
+            return current_user_can( 'edit_post', (int) $post_id );
+        }
+        return is_array( self::$current_access_profile ) && self::profile_has_scope( self::$current_access_profile, 'update' );
+    }
+
     private static function profile_has_scope( array $profile, $scope ) {
         $scopes = isset( $profile['scopes'] ) && is_array( $profile['scopes'] ) ? $profile['scopes'] : array();
         return in_array( '*', $scopes, true ) || in_array( $scope, $scopes, true );
@@ -930,6 +944,10 @@ final class Lunara_Journal_Foundation {
             return new WP_Error( 'lunara_bridge_no_status_change', 'The bridge does not accept post status changes. Publish, future, delete, and trash actions are refused.', array( 'status' => 400 ) );
         }
 
+        // "fields" is the current key. "acf" is the older name for the same
+        // map, and "fields" wins when both name a field. The primary section
+        // also sets the Journal Section term. Refuse a value that is not a
+        // section before anything is written.
         $fields = array_replace(
             isset( $body['acf'] ) && is_array( $body['acf'] ) ? $body['acf'] : array(),
             isset( $body['fields'] ) && is_array( $body['fields'] ) ? $body['fields'] : array()
@@ -950,7 +968,8 @@ final class Lunara_Journal_Foundation {
             $update['post_excerpt'] = sanitize_textarea_field( (string) $body['excerpt'] );
         }
 
-        if ( count( $update ) > 1 ) {
+        $edited = count( $update ) > 1;
+        if ( $edited ) {
             $result = wp_update_post( wp_slash( $update ), true );
             if ( is_wp_error( $result ) ) {
                 return $result;
@@ -959,9 +978,18 @@ final class Lunara_Journal_Foundation {
 
         foreach ( $fields as $field_name => $value ) {
             if ( in_array( $field_name, self::allowed_fields(), true ) ) {
+                // The field layer expects slashed data, as update_post_meta() does.
                 $value = self::sanitize_field_value( $field_name, $value );
                 self::set_field_value( $field_name, wp_slash( $value ), $post->ID );
+                $edited = true;
             }
+        }
+
+        // A save of fields alone does not move the post's modified time. The
+        // automatic lane must still see that the draft changed after Dispatch
+        // checked it, also after a later validate or mark-ready call.
+        if ( $edited && class_exists( 'Lunara_Journal_Autopublish' ) ) {
+            Lunara_Journal_Autopublish::note_edit( $post->ID );
         }
 
         $count = absint( self::field_value( 'journal_bridge_update_count', $post->ID ) );
@@ -1439,6 +1467,32 @@ final class Lunara_Journal_Foundation {
 
     public static function current_bridge_actor_context() {
         return self::current_actor_context();
+    }
+
+    /**
+     * Run one internal job under a named actor, so the bridge log and the
+     * attribution fields say who acted. The label grants nothing: no scope
+     * or capability check reads it.
+     *
+     * @param string   $actor    Actor name for the log.
+     * @param string   $client   Client name for the log.
+     * @param callable $callback The job.
+     * @return mixed The callback result.
+     */
+    public static function with_internal_actor( $actor, $client, $callback ) {
+        $previous = self::$current_access_profile;
+        self::$current_access_profile = array(
+            'id'     => 'internal',
+            'actor'  => sanitize_text_field( (string) $actor ),
+            'client' => sanitize_text_field( (string) $client ),
+            'auth'   => 'internal',
+            'scopes' => array(),
+        );
+        try {
+            return call_user_func( $callback );
+        } finally {
+            self::$current_access_profile = $previous;
+        }
     }
 
     public static function record_bridge_log_entry( $post_id, $action, $context = array() ) {
@@ -2442,10 +2496,12 @@ Lunara_Journal_Desk_API::bootstrap();
 Lunara_Journal_Story_Wire::bootstrap();
 Lunara_Journal_Publishing::bootstrap();
 Lunara_Journal_Cadence::bootstrap();
+Lunara_Journal_Autopublish::bootstrap();
 Lunara_Journal_Desk_Rewriter::bootstrap();
 Lunara_Journal_Desk_App::bootstrap();
 Lunara_Journal_Automation::bootstrap();
 Lunara_Journal_Meta_Box::bootstrap();
 register_activation_hook( __FILE__, array( 'Lunara_Journal_Foundation', 'activate' ) );
 register_activation_hook( __FILE__, array( 'Lunara_Journal_Control_Plane', 'activate' ) );
+register_activation_hook( __FILE__, array( 'Lunara_Journal_Autopublish', 'activate' ) );
 register_deactivation_hook( __FILE__, array( 'Lunara_Journal_Foundation', 'deactivate' ) );

@@ -221,6 +221,7 @@ function delete_post_meta( $post_id, $key ) { unset( $GLOBALS['wp_meta'][ $post_
 
 function taxonomy_exists( $taxonomy ) { return in_array( $taxonomy, array( 'journal_section', 'journal_topic', 'journal_type' ), true ); }
 function term_exists( $name, $taxonomy ) {
+    // Like WordPress: an integer is a term ID, a string is a name.
     if ( is_int( $name ) ) { return isset( $GLOBALS['wp_terms'][ $taxonomy ][ $name ] ) ? $name : 0; }
     foreach ( $GLOBALS['wp_terms'][ $taxonomy ] ?? array() as $id => $term_name ) { if ( $term_name === $name ) { return $id; } }
     return 0;
