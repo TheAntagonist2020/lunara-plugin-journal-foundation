@@ -359,9 +359,22 @@ contract_contains( $production_openapi, 'https://lunarafilm.com/wp-json/lunara/v
 contract_not_contains( $staging_openapi, 'lunarafilm.com', 'Staging schema must never hardcode production.' );
 contract_contains( $staging_openapi, '{stagingHost}', 'Staging schema must expose an explicit host variable.' );
 
+// A schema label names the plugin release that first serves that schema. The
+// three files describe one API, so they carry one label, and a label can never
+// name a release newer than the plugin that ships the file. No number is
+// pinned here: a plugin version bump alone leaves these checks green.
+$plugin_release = contract_plugin_header( $main_file, 'Version' );
+contract_assert( 1 === preg_match( '/^\d+\.\d+\.\d+$/', $plugin_release ), 'The WordPress header reader must find the plugin version.' );
+$schema_labels = array();
+
 foreach ( array( 'production' => $production_openapi, 'bridge' => $bridge_openapi, 'staging' => $staging_openapi ) as $label => $json ) {
     $openapi_document = json_decode( $json, true );
     contract_assert( JSON_ERROR_NONE === json_last_error(), ucfirst( $label ) . ' OpenAPI JSON must parse: ' . json_last_error_msg() );
+
+    $schema_label = is_array( $openapi_document ) && isset( $openapi_document['info']['version'] ) && is_string( $openapi_document['info']['version'] ) ? $openapi_document['info']['version'] : '';
+    $schema_labels[ $label ] = $schema_label;
+    contract_assert( 1 === preg_match( '/^\d+\.\d+\.\d+$/', $schema_label ), ucfirst( $label ) . ' OpenAPI info.version must be a three-part release number.' );
+    contract_assert( '' === $schema_label || version_compare( $schema_label, $plugin_release, '<=' ), ucfirst( $label ) . ' OpenAPI info.version names a release newer than the plugin that ships it.' );
 
     foreach ( $openapi_document['paths'] ?? array() as $path => $path_item ) {
         foreach ( $path_item as $method => $operation ) {
@@ -375,6 +388,7 @@ foreach ( array( 'production' => $production_openapi, 'bridge' => $bridge_openap
         }
     }
 }
+contract_assert( 1 === count( array_unique( $schema_labels ) ), 'The three OpenAPI files describe one API and must carry one info.version: ' . json_encode( $schema_labels ) . '.' );
 
 if ( $failures ) {
     fwrite( STDERR, "Journal Foundation release contracts failed:\n- " . implode( "\n- ", $failures ) . "\n" );

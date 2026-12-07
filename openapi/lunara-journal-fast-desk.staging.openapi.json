@@ -3,7 +3,7 @@
   "info": {
     "title": "LUNARA FILM Fast Journal Desk - Staging",
     "description": "Staging-only private editorial desk for LUNARA FILM Journal. Replace the stagingHost server variable before importing this schema. Publishing is disabled by default and the standard ChatGPT editor key has no publish scope.",
-    "version": "1.6.0"
+    "version": "1.7.0"
   },
   "servers": [
     {
