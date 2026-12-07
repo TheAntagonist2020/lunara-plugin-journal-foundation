@@ -10,6 +10,8 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+require_once __DIR__ . '/class-lunara-journal-fields.php';
+
 final class Lunara_Journal_Fast_Desk {
     const CACHE_KEY = 'lunara_journal_fast_desk_snapshot_v1';
     const CACHE_TTL = 60;
@@ -265,11 +267,8 @@ final class Lunara_Journal_Fast_Desk {
         update_post_meta( $post->ID, '_lunara_journal_published_by_actor', isset( $actor['actor'] ) ? $actor['actor'] : 'ChatGPT with Dalton approval' );
         update_post_meta( $post->ID, '_lunara_journal_published_by_client', isset( $actor['client'] ) ? $actor['client'] : 'ChatGPT Action' );
         update_post_meta( $post->ID, '_lunara_journal_published_config_version', isset( $config['config_version'] ) ? $config['config_version'] : '' );
-        update_post_meta( $post->ID, 'journal_status', 'published' );
-        if ( function_exists( 'update_field' ) ) {
-            update_field( 'journal_status', 'published', $post->ID );
-            update_field( 'journal_human_reviewer', isset( $actor['actor'] ) ? $actor['actor'] : 'ChatGPT with Dalton approval', $post->ID );
-        }
+        Lunara_Journal_Fields::set( $post->ID, 'journal_status', 'published' );
+        Lunara_Journal_Fields::set( $post->ID, 'journal_human_reviewer', isset( $actor['actor'] ) ? $actor['actor'] : 'ChatGPT with Dalton approval' );
         Lunara_Journal_Foundation::record_bridge_log_entry( $post->ID, 'publish', array(
             'before_status'   => $before_status,
             'after_status'    => 'publish',
@@ -505,10 +504,10 @@ final class Lunara_Journal_Fast_Desk {
     }
 
     private static function draft_summary( WP_Post $post ) {
-        $validation_status = (string) self::acf_value( 'journal_validation_status', $post->ID );
-        $journal_status = (string) self::acf_value( 'journal_status', $post->ID );
-        $ready = self::truthy( self::acf_value( 'journal_ready_for_review', $post->ID ) );
-        $sources = self::acf_value( 'journal_source_items', $post->ID );
+        $validation_status = (string) self::field_value( 'journal_validation_status', $post->ID );
+        $journal_status = (string) self::field_value( 'journal_status', $post->ID );
+        $ready = self::truthy( self::field_value( 'journal_ready_for_review', $post->ID ) );
+        $sources = self::field_value( 'journal_source_items', $post->ID );
         $image = Lunara_Journal_Image_Guard::inspect( $post->ID );
         $initial_provider = self::limited_text( get_post_meta( $post->ID, '_lunara_journal_initial_provider', true ), 100 );
         $prompt_version = self::limited_text( get_post_meta( $post->ID, '_lunara_journal_prompt_version', true ), 100 );
@@ -524,10 +523,10 @@ final class Lunara_Journal_Fast_Desk {
         foreach ( isset( $image['warnings'] ) && is_array( $image['warnings'] ) ? $image['warnings'] : array() as $image_warning ) {
             $attention[] = (string) $image_warning;
         }
-        if ( '' === trim( (string) $post->post_excerpt ) && '' === trim( (string) self::acf_value( 'journal_deck', $post->ID ) ) ) {
+        if ( '' === trim( (string) $post->post_excerpt ) && '' === trim( (string) self::field_value( 'journal_deck', $post->ID ) ) ) {
             $attention[] = 'missing excerpt or deck';
         }
-        if ( '' === trim( (string) self::acf_value( 'journal_seo_description', $post->ID ) ) ) {
+        if ( '' === trim( (string) self::field_value( 'journal_seo_description', $post->ID ) ) ) {
             $attention[] = 'missing SEO description';
         }
         if ( ! self::has_source_url( $sources ) ) {
@@ -598,9 +597,9 @@ final class Lunara_Journal_Fast_Desk {
             'journal_last_bridge_action',
             'journal_last_bridge_updated_at',
         );
-        $acf = array();
+        $values = array();
         foreach ( $fields as $field ) {
-            $acf[ $field ] = self::acf_value( $field, $post->ID );
+            $values[ $field ] = self::field_value( $field, $post->ID );
         }
 
         return array(
@@ -616,7 +615,8 @@ final class Lunara_Journal_Fast_Desk {
                 'sections' => wp_get_post_terms( $post->ID, 'journal_section', array( 'fields' => 'names' ) ),
                 'topics'   => wp_get_post_terms( $post->ID, 'journal_topic', array( 'fields' => 'names' ) ),
             ),
-            'acf'            => $acf,
+            // The key keeps its older name. Clients read it.
+            'acf'            => $values,
             'provenance'     => array(
                 'config_version' => get_post_meta( $post->ID, '_lunara_journal_config_version', true ),
                 'prompt_version' => get_post_meta( $post->ID, '_lunara_journal_prompt_version', true ),
@@ -680,11 +680,8 @@ final class Lunara_Journal_Fast_Desk {
         );
     }
 
-    private static function acf_value( $field, $post_id ) {
-        if ( function_exists( 'get_field' ) ) {
-            return get_field( $field, $post_id );
-        }
-        return get_post_meta( $post_id, $field, true );
+    private static function field_value( $field, $post_id ) {
+        return Lunara_Journal_Fields::get( $post_id, $field );
     }
 
     private static function has_source_url( $sources ) {

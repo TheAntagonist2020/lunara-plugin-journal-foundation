@@ -21,7 +21,6 @@ final class Lunara_Journal_Control_Plane {
         add_action( 'admin_post_lunara_journal_control_plane_rollback', array( __CLASS__, 'admin_rollback' ) );
         add_action( 'admin_post_lunara_journal_control_plane_sync_notion', array( __CLASS__, 'admin_sync_notion' ) );
         add_action( 'rest_api_init', array( __CLASS__, 'register_rest_routes' ) );
-        add_action( 'acf/init', array( __CLASS__, 'register_acf_fields' ) );
         add_filter( 'lunara_dispatch_control_plane_runtime', array( __CLASS__, 'filter_dispatch_runtime' ) );
         // Any activation (admin save, rollback, or the 1.4.0 voice move on a
         // cron request) must be what the rest of this request reads.
@@ -207,28 +206,6 @@ final class Lunara_Journal_Control_Plane {
             $redacted[ $key ] = is_array( $value ) ? self::redact_secret_values( $value ) : $value;
         }
         return $redacted;
-    }
-
-    public static function register_acf_fields() {
-        if ( ! function_exists( 'acf_add_local_field_group' ) ) {
-            return;
-        }
-        acf_add_local_field_group( array(
-            'key' => 'group_lunara_journal_control_plane_provenance',
-            'title' => 'LUNARA FILM Journal Control Plane Provenance',
-            'fields' => array(
-                array( 'key' => 'field_lunara_journal_config_version', 'label' => 'Configuration Version', 'name' => '_lunara_journal_config_version', 'type' => 'text', 'readonly' => 1 ),
-                array( 'key' => 'field_lunara_journal_prompt_version', 'label' => 'Prompt Version', 'name' => '_lunara_journal_prompt_version', 'type' => 'text', 'readonly' => 1 ),
-                array( 'key' => 'field_lunara_journal_initial_provider', 'label' => 'Initial Provider', 'name' => '_lunara_journal_initial_provider', 'type' => 'text', 'readonly' => 1 ),
-                array( 'key' => 'field_lunara_journal_initial_model', 'label' => 'Initial Model', 'name' => '_lunara_journal_initial_model', 'type' => 'text', 'readonly' => 1 ),
-                array( 'key' => 'field_lunara_journal_generated_at_gmt', 'label' => 'Generated At GMT', 'name' => '_lunara_journal_generated_at_gmt', 'type' => 'text', 'readonly' => 1 ),
-            ),
-            'location' => array( array( array( 'param' => 'post_type', 'operator' => '==', 'value' => 'journal' ) ) ),
-            'position' => 'side',
-            'style' => 'default',
-            'active' => true,
-            'show_in_rest' => 1,
-        ) );
     }
 
     public static function admin_save() {
