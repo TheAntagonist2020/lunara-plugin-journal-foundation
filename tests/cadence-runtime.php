@@ -23,7 +23,8 @@ class WP_REST_Request implements ArrayAccess {
 	public function set_param( $key, $value ) { $this->params[ $key ] = $value; }
 	public function set_header( $key, $value ) {}
 	public function set_body( $value ) {}
-	public function offsetExists( $key ) { return isset( $this->params[ $key ] ); }
+	public function offsetExists( $key ): bool { return isset( $this->params[ $key ] ); }
+	#[\ReturnTypeWillChange]
 	public function offsetGet( $key ) { return $this->params[ $key ] ?? null; }
 	public function offsetSet( $key, $value ): void { $this->params[ $key ] = $value; }
 	public function offsetUnset( $key ): void { unset( $this->params[ $key ] ); }

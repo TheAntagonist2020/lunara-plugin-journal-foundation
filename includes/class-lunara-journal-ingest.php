@@ -6,6 +6,8 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+require_once __DIR__ . '/class-lunara-journal-fields.php';
+
 require_once __DIR__ . '/class-lunara-journal-ingest-html.php';
 
 final class Lunara_Journal_Ingest {
@@ -192,11 +194,16 @@ final class Lunara_Journal_Ingest {
             $excerpt = self::excerpt( $content, 260 );
         }
 
-        $acf = array();
-        if ( isset( $body['acf'] ) && is_array( $body['acf'] ) ) {
-            foreach ( $body['acf'] as $field_name => $value ) {
+        // The field map arrives under "fields". "acf" is the older name for the
+        // same map and is still accepted. "fields" wins when both carry a name.
+        $fields = array();
+        foreach ( array( 'acf', 'fields' ) as $map_key ) {
+            if ( ! isset( $body[ $map_key ] ) || ! is_array( $body[ $map_key ] ) ) {
+                continue;
+            }
+            foreach ( $body[ $map_key ] as $field_name => $value ) {
                 if ( in_array( $field_name, self::allowed_fields(), true ) ) {
-                    $acf[ $field_name ] = self::sanitize_field( $field_name, $value );
+                    $fields[ $field_name ] = self::sanitize_field( $field_name, $value );
                 }
             }
         }
@@ -209,33 +216,33 @@ final class Lunara_Journal_Ingest {
             'people'            => 'journal_people',
             'studios_platforms' => 'journal_studios_platforms',
         ) as $input_key => $field_name ) {
-            if ( ! array_key_exists( $field_name, $acf ) && ( array_key_exists( $input_key, $classification ) || array_key_exists( $input_key, $body ) ) ) {
+            if ( ! array_key_exists( $field_name, $fields ) && ( array_key_exists( $input_key, $classification ) || array_key_exists( $input_key, $body ) ) ) {
                 $value = array_key_exists( $input_key, $classification ) ? $classification[ $input_key ] : $body[ $input_key ];
-                $acf[ $field_name ] = self::sanitize_field( $field_name, $value );
+                $fields[ $field_name ] = self::sanitize_field( $field_name, $value );
             }
         }
 
         $source_items = self::normalize_source_items( $body, $title, $content );
-        if ( ! isset( $acf['journal_source_items'] ) ) {
-            $acf['journal_source_items'] = $source_items;
+        if ( ! isset( $fields['journal_source_items'] ) ) {
+            $fields['journal_source_items'] = $source_items;
         }
-        if ( empty( $acf['journal_original_dispatch_copy'] ) ) {
-            $acf['journal_original_dispatch_copy'] = $content;
+        if ( empty( $fields['journal_original_dispatch_copy'] ) ) {
+            $fields['journal_original_dispatch_copy'] = $content;
         }
-        if ( empty( $acf['journal_deck'] ) ) {
-            $acf['journal_deck'] = $deck ? $deck : $excerpt;
+        if ( empty( $fields['journal_deck'] ) ) {
+            $fields['journal_deck'] = $deck ? $deck : $excerpt;
         }
-        if ( empty( $acf['journal_seo_description'] ) ) {
+        if ( empty( $fields['journal_seo_description'] ) ) {
             $seo = isset( $body['seo_description'] ) ? sanitize_textarea_field( (string) $body['seo_description'] ) : '';
-            $acf['journal_seo_description'] = $seo ? $seo : self::excerpt( $excerpt ? $excerpt : $content, 155 );
+            $fields['journal_seo_description'] = $seo ? $seo : self::excerpt( $excerpt ? $excerpt : $content, 155 );
         }
 
         $section = isset( $body['section'] ) ? sanitize_text_field( (string) $body['section'] ) : '';
         if ( '' === $section && isset( $classification['section'] ) ) {
             $section = sanitize_text_field( (string) $classification['section'] );
         }
-        if ( '' === $section && isset( $acf['journal_item_type'] ) ) {
-            $section = self::section_from_item_type( $acf['journal_item_type'] );
+        if ( '' === $section && isset( $fields['journal_item_type'] ) ) {
+            $section = self::section_from_item_type( $fields['journal_item_type'] );
         }
 
         $raw_topics = isset( $body['topics'] ) && is_array( $body['topics'] ) ? $body['topics'] : ( isset( $classification['topics'] ) && is_array( $classification['topics'] ) ? $classification['topics'] : array() );
@@ -265,7 +272,7 @@ final class Lunara_Journal_Ingest {
             'idempotency_key' => isset( $body['idempotency_key'] ) ? sanitize_text_field( (string) $body['idempotency_key'] ) : '',
             'section'         => $section,
             'topics'          => array_values( array_unique( $topics ) ),
-            'acf'             => $acf,
+            'fields'          => $fields,
             'provenance'      => $provenance,
         );
     }
@@ -296,8 +303,8 @@ final class Lunara_Journal_Ingest {
             }
         }
 
-        foreach ( $payload['acf'] as $field_name => $value ) {
-            self::set_field( $post_id, $field_name, $value );
+        foreach ( $payload['fields'] as $field_name => $value ) {
+            self::set_field( $post_id, $field_name, wp_slash( $value ) );
         }
 
         // External draft transports such as IFTTT can provide the public
@@ -305,15 +312,15 @@ final class Lunara_Journal_Ingest {
         // the existing guarded sideload primitive so the private draft gains
         // its featured image, provenance, alt text, and refreshed validation
         // without granting the transport media-library or publish authority.
-        $source_image_url = isset( $payload['acf']['journal_image_source_url'] )
-            ? esc_url_raw( (string) $payload['acf']['journal_image_source_url'] )
+        $source_image_url = isset( $payload['fields']['journal_image_source_url'] )
+            ? esc_url_raw( (string) $payload['fields']['journal_image_source_url'] )
             : '';
         if ( ! $payload['featured_media'] && '' !== $source_image_url && class_exists( 'Lunara_Journal_Image_Sideload' ) ) {
-            $source_image_alt = isset( $payload['acf']['journal_image_alt'] )
-                ? sanitize_text_field( (string) $payload['acf']['journal_image_alt'] )
+            $source_image_alt = isset( $payload['fields']['journal_image_alt'] )
+                ? sanitize_text_field( (string) $payload['fields']['journal_image_alt'] )
                 : $payload['title'];
-            $source_image_credit = isset( $payload['acf']['journal_image_credit'] )
-                ? sanitize_text_field( (string) $payload['acf']['journal_image_credit'] )
+            $source_image_credit = isset( $payload['fields']['journal_image_credit'] )
+                ? sanitize_text_field( (string) $payload['fields']['journal_image_credit'] )
                 : '';
 
             // Write optional context first; writing the URL queues the attach.
@@ -330,15 +337,15 @@ final class Lunara_Journal_Ingest {
         self::set_field( $post_id, 'journal_dispatch_conversion_notes', 'Created through Foundation ingest: ' . sanitize_key( $source ) );
 
         $required = array( 'journal_deck', 'journal_seo_description', 'journal_status', 'journal_validation_status', 'journal_ready_for_review' );
-        if ( ! empty( $payload['acf']['journal_source_items'] ) ) {
+        if ( ! empty( $payload['fields']['journal_source_items'] ) ) {
             $required[] = 'journal_source_items';
         }
         foreach ( array( 'journal_item_type', 'journal_primary_title', 'journal_primary_year', 'journal_people', 'journal_studios_platforms' ) as $field_name ) {
-            if ( array_key_exists( $field_name, $payload['acf'] ) ) {
+            if ( array_key_exists( $field_name, $payload['fields'] ) ) {
                 $required[] = $field_name;
             }
         }
-        $expected = array_merge( $payload['acf'], array(
+        $expected = array_merge( $payload['fields'], array(
             'journal_status'            => 'needs_chatgpt_review',
             'journal_validation_status' => 'unchecked',
             'journal_ready_for_review'  => 0,
@@ -398,12 +405,12 @@ final class Lunara_Journal_Ingest {
     }
 
     /**
-     * Convert transport-friendly dates to the local database format ACF reads back.
+     * Convert transport-friendly dates to the local database format.
      *
      * Feedly and IFTTT commonly send values such as
-     * "August 12, 2026 at 03:54PM". ACF's Date Time Picker normalizes that value
-     * when it saves it, so Foundation must normalize the expected value before
-     * performing its strict post-write verification.
+     * "August 12, 2026 at 03:54PM". Stored source dates use Y-m-d H:i:s in the
+     * site timezone, so Foundation normalizes the value before it writes it
+     * and before its strict post-write verification.
      *
      * @param mixed $value Source publication date supplied by the transport.
      * @return string
@@ -455,10 +462,10 @@ final class Lunara_Journal_Ingest {
             return $set;
         }
         self::set_field( $post_id, 'journal_primary_section', $section_id );
-        if ( ! self::matches( $section_id, self::get_field( $post_id, 'journal_primary_section' ) ) || ! self::has_term( $post_id, 'journal_section', $section_id ) ) {
+        if ( ! self::matches( $section_id, self::read_field( $post_id, 'journal_primary_section' ) ) || ! self::has_term( $post_id, 'journal_section', $section_id ) ) {
             return new WP_Error( 'lunara_section_readback_failed', 'Journal section assignment could not be verified.' );
         }
-        if ( ! self::get_field( $post_id, 'journal_item_type' ) ) {
+        if ( ! self::read_field( $post_id, 'journal_item_type' ) ) {
             self::set_field( $post_id, 'journal_item_type', self::item_type_from_section( $section ) );
         }
 
@@ -512,7 +519,7 @@ final class Lunara_Journal_Ingest {
 
     private static function verify_fields( $post_id, array $expected, array $field_names ) {
         foreach ( array_unique( $field_names ) as $field_name ) {
-            if ( ! array_key_exists( $field_name, $expected ) || ! self::matches( $expected[ $field_name ], self::get_field( $post_id, $field_name ), $field_name ) ) {
+            if ( ! array_key_exists( $field_name, $expected ) || ! self::matches( $expected[ $field_name ], self::read_field( $post_id, $field_name ), $field_name ) ) {
                 return new WP_Error( 'lunara_field_readback_failed', 'Journal field readback failed: ' . $field_name );
             }
         }
@@ -593,11 +600,11 @@ final class Lunara_Journal_Ingest {
     }
 
     private static function set_field( $post_id, $field_name, $value ) {
-        return function_exists( 'update_field' ) ? update_field( $field_name, $value, $post_id ) : update_post_meta( $post_id, $field_name, $value );
+        return Lunara_Journal_Fields::set( $post_id, $field_name, $value );
     }
 
-    private static function get_field( $post_id, $field_name ) {
-        return function_exists( 'get_field' ) ? get_field( $field_name, $post_id ) : get_post_meta( $post_id, $field_name, true );
+    private static function read_field( $post_id, $field_name ) {
+        return Lunara_Journal_Fields::get( $post_id, $field_name );
     }
 
     private static function sanitize_post_html( $html ) {
