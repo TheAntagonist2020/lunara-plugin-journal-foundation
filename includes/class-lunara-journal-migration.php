@@ -27,8 +27,13 @@ final class Lunara_Journal_Migration {
         foreach ( $keys as $key ) {
             $legacy[ $key ] = get_option( $key, null );
         }
-        if ( empty( $legacy['lunara_dispatch_sources'] ) && class_exists( 'Lunara_Dispatch_Sources' ) && method_exists( 'Lunara_Dispatch_Sources', 'all' ) ) {
-            $legacy['lunara_dispatch_sources'] = Lunara_Dispatch_Sources::all();
+        if ( empty( $legacy['lunara_dispatch_sources'] ) && class_exists( 'Lunara_Dispatch_Sources' ) ) {
+            if ( method_exists( 'Lunara_Dispatch_Sources', 'legacy_all' ) ) {
+                $legacy['lunara_dispatch_sources'] = Lunara_Dispatch_Sources::legacy_all();
+            }
+            if ( empty( $legacy['lunara_dispatch_sources'] ) && method_exists( 'Lunara_Dispatch_Sources', 'defaults' ) ) {
+                $legacy['lunara_dispatch_sources'] = Lunara_Dispatch_Sources::defaults();
+            }
         }
         return $legacy;
     }
