@@ -377,16 +377,29 @@ PHP;
 file_put_contents( $probe_script, $probe_code );
 
 $cmd = escapeshellarg( PHP_BINARY )
+	. ' -d opcache.enable=1'
 	. ' -d opcache.enable_cli=1'
+	. ' -d opcache.file_cache_only=1'
+	. ' -d opcache.validate_timestamps=0'
+	. ' -d opcache.file_update_protection=0'
 	. ' -d opcache.file_cache=' . escapeshellarg( $cache_dir )
 	. ' ' . escapeshellarg( $probe_script )
 	. ' ' . escapeshellarg( $root )
-	. ' ' . escapeshellarg( $legacy_file )
-	. ' 2>&1';
-$out = array();
-$rc  = 0;
-exec( $cmd, $out, $rc );
-$joined = implode( "\n", $out );
+	. ' ' . escapeshellarg( $legacy_file );
+$descriptors = array(
+	1 => array( 'pipe', 'w' ),
+	2 => array( 'pipe', 'w' ),
+);
+$proc   = proc_open( $cmd, $descriptors, $pipes );
+$stdout = is_resource( $proc ) ? (string) stream_get_contents( $pipes[1] ) : '';
+$stderr = is_resource( $proc ) ? (string) stream_get_contents( $pipes[2] ) : '';
+if ( is_resource( $proc ) ) {
+	fclose( $pipes[1] );
+	fclose( $pipes[2] );
+	$rc = proc_close( $proc );
+} else {
+	$rc = 1;
+}
 
 // Cleanup temp probe directory.
 $clean_dir = static function ( $dir ) use ( &$clean_dir ) {
@@ -408,7 +421,7 @@ $clean_dir = static function ( $dir ) use ( &$clean_dir ) {
 };
 $clean_dir( $probe_dir );
 
-uni_assert( 0 === $rc && 'coexist-opcache-ok' === trim( $joined ), 'Alphabetical coexistence OPcache probe failed: ' . $joined );
+uni_assert( 0 === $rc && 'coexist-opcache-ok' === trim( $stdout ), 'Alphabetical coexistence OPcache probe failed: rc=' . $rc . ' stdout=' . trim( $stdout ) . ' stderr=' . trim( $stderr ) );
 
 // --- Scenario 3: Outdated standalone Dispatch still triggers dependency warning ---
 $outdated_code = <<<'PHP'
