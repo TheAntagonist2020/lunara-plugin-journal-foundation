@@ -112,19 +112,69 @@ jobs:
       - name: Journal cadence runtime
         run: php tests/cadence-runtime.php
 
+      - name: Embedded Dispatch unification, coexistence, and consumer contracts
+        run: |
+          php tests/dispatch-unification-coexistence-runtime.php
+          php tests/dispatch-consumer-contracts-runtime.php
+
+      - name: Embedded Dispatch newsroom and worker runtime
+        run: |
+          php tests/dispatch-pitches-runtime.php
+          php tests/dispatch-worker-runtime.php
+          php tests/dispatch-heartbeat-runtime.php
+          php tests/dispatch-ai-fallback-runtime.php
+          php tests/dispatch-claude-voice-runtime.php
+          php tests/dispatch-schedule-runtime.php
+          php tests/dispatch-cadence-runtime.php
+          php tests/dispatch-cadence-pause-runtime.php
+          php tests/dispatch-integration-runtime.php
+          php tests/dispatch-source-ownership-runtime.php
+          php tests/dispatch-foundation-ownership-runtime.php
+          php tests/dispatch-site-studio-runtime.php
+          php tests/dispatch-unreadable-output-runtime.php
+          php tests/dispatch-single-entry-runtime.php
+          php tests/source-reader-runtime.php
+          php tests/dispatch-source-items-runtime.php
+          php tests/journal-voice-runtime.php
+          php tests/openai-cost-guard-runtime.php
+          php tests/source-packet-runtime.php
+          php tests/source-radar-bridge-runtime.php
+
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
 
-      - name: Install editor test dependencies
+      - name: Install editor and geometry test dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
 
-      - name: Journal Desk JavaScript
+      - name: Journal Desk and Dispatch blocks JavaScript
         run: |
           node --check assets/desk/desk.js
           node --check assets/desk/desk-state.js
           node --check assets/admin/journal-meta-box.js
+          node --check assets/js/lunara-dispatch-blocks.js
           node --test tests/*.test.cjs
+
+      - name: Public CSS brace balance
+        run: |
+          python3 - <<'PYEOF'
+          from pathlib import Path
+          import sys
+
+          files = sorted(Path('assets/css').rglob('*.css'))
+          if not files:
+              print('No public CSS files found under assets/css', file=sys.stderr)
+              sys.exit(1)
+          for path in files:
+              s = path.read_text(encoding='utf-8')
+              if s.count('{') != s.count('}'):
+                  print(f'Unbalanced braces in {path}', file=sys.stderr)
+                  sys.exit(1)
+          print(f'CSS clean ({len(files)} files)')
+          PYEOF
+
+      - name: Public geometry policy and Unison checks
+        run: npm run test:geometry
 
       - name: OpenAPI JSON syntax
         run: |

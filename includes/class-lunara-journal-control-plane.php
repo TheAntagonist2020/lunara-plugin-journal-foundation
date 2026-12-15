@@ -572,6 +572,10 @@ final class Lunara_Journal_Control_Plane {
         $runtime = self::get_dispatch_runtime_config();
         $runtime_provider = isset( $runtime['provider'] ) ? (string) $runtime['provider'] : 'openai';
         $runtime_model = isset( $runtime['models'][ $runtime_provider ] ) ? (string) $runtime['models'][ $runtime_provider ] : '';
+        $dispatch_settings_url = admin_url( 'options-general.php?page=lunara-dispatch-settings' );
+        $dispatch_mode = ( defined( 'LUNARA_JOURNAL_FOUNDATION_DISPATCH_EMBEDDED' ) && LUNARA_JOURNAL_FOUNDATION_DISPATCH_EMBEDDED )
+            ? 'Embedded in LUNARA FILM Journal Foundation'
+            : ( class_exists( 'Lunara_Dispatch_Plugin' ) ? 'Standalone Lunara Film Dispatch' : 'Not loaded' );
         ?>
         <div class="wrap lunara-control-plane">
             <h1>LUNARA FILM Journal Control Plane</h1>
@@ -584,6 +588,7 @@ final class Lunara_Journal_Control_Plane {
             <table class="widefat striped" style="max-width:1100px"><tbody>
                 <tr><th>Configuration</th><td><?php echo esc_html( $summary['config_version'] ); ?> (version ID <?php echo esc_html( Lunara_Journal_Config_Repository::get_active_version_id() ); ?>)</td></tr>
                 <tr><th>Dispatch Runtime</th><td><?php echo esc_html( $runtime_provider . ' / ' . $runtime_model . ' / ' . (int) $runtime['max_tokens'] . ' max output tokens / ' . $summary['schedule'] . ' / journal draft' ); ?></td></tr>
+                <tr><th>Dispatch Operations</th><td><?php echo esc_html( $dispatch_mode ); ?> &mdash; <a href="<?php echo esc_url( $dispatch_settings_url ); ?>">Open Dispatch Settings</a> (provider credentials, pitch mode, manual run, and health)</td></tr>
                 <tr><th>Sources Enabled</th><td><?php echo esc_html( (string) $summary['sources_enabled'] ); ?></td></tr>
                 <tr><th>Notion Mirror</th><td><?php echo ! empty( $config['notion']['sync_enabled'] ) ? 'Enabled' : 'Disabled'; ?>; last sync: <?php echo esc_html( get_option( Lunara_Journal_Notion_Client::OPTION_LAST, 'never' ) ); ?></td></tr>
                 <tr><th>GPT Publishing</th><td><?php echo ! empty( $config['chatgpt']['may_publish'] ) ? 'Enabled with explicit publish action' : 'Disabled'; ?></td></tr>
@@ -656,6 +661,7 @@ final class Lunara_Journal_Control_Plane {
                     <input type="hidden" name="action" value="lunara_journal_control_plane_sync_notion" />
                     <?php submit_button( 'Sync Notion Mirror Now', 'secondary', 'submit', false ); ?>
                 </form>
+                <a class="button button-secondary" style="margin-left:12px;" href="<?php echo esc_url( $dispatch_settings_url ); ?>">Open Dispatch Settings</a>
             </p>
 
             <h2>Compiled Dispatch Prompt Preview</h2>

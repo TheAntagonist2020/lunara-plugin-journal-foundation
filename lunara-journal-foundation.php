@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: LUNARA FILM Journal Foundation
- * Description: Registers the LUNARA FILM Journal content model, its native editorial fields and editor box, the draft-first scope-gated bridge, the authoritative Control Plane, and the Fast Journal Desk for Dispatch and ChatGPT. It needs no other plugin to run.
- * Version: 1.7.0
+ * Description: Unified LUNARA FILM Journal plugin registering the Journal content model, native editorial fields, draft-first scope-gated bridge, authoritative Control Plane, Fast Journal Desk, and embedded Lunara Film Dispatch newsroom automation and blocks. It needs no other plugin to run.
+ * Version: 2.0.0
  * Author: LUNARA FILM
  * Requires at least: 6.4
  * Requires PHP: 7.4
@@ -64,7 +64,7 @@ if (
 }
 
 if ( ! defined( 'LUNARA_JOURNAL_FOUNDATION_VERSION' ) ) {
-    define( 'LUNARA_JOURNAL_FOUNDATION_VERSION', '1.7.0' );
+    define( 'LUNARA_JOURNAL_FOUNDATION_VERSION', '2.0.0' );
 }
 if ( ! defined( 'LUNARA_JOURNAL_FOUNDATION_FILE' ) ) {
     define( 'LUNARA_JOURNAL_FOUNDATION_FILE', __FILE__ );
@@ -95,6 +95,69 @@ require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-desk-r
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-desk-app.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-automation.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-meta-box.php';
+
+// Embed Lunara Film Dispatch newsroom automation, pitch inbox, cadence writer,
+// and blocks inside this unified plugin. If a legacy standalone copy already
+// loaded first in alphabetical plugin order, yield cleanly and guide the
+// administrator to deactivate the standalone plugin.
+if ( class_exists( 'Lunara_Dispatch_Plugin', false ) || defined( 'LUNARA_DISPATCH_FILE' ) ) {
+    ( static function () {
+        $standalone_file = defined( 'LUNARA_DISPATCH_FILE' ) ? (string) LUNARA_DISPATCH_FILE : '';
+        if ( '' === $standalone_file && class_exists( 'Lunara_Dispatch_Plugin', false ) ) {
+            $reflection      = new ReflectionClass( 'Lunara_Dispatch_Plugin' );
+            $class_file      = (string) $reflection->getFileName();
+            $candidate       = '' !== $class_file ? dirname( dirname( $class_file ) ) . '/lunara-dispatch.php' : '';
+            $standalone_file = '' !== $candidate && is_file( $candidate ) ? $candidate : $class_file;
+        }
+
+        add_action(
+            'admin_notices',
+            static function () use ( $standalone_file ) {
+                if ( ! current_user_can( 'activate_plugins' ) ) {
+                    return;
+                }
+                echo '<div class="notice notice-warning"><p><strong>Lunara Film Dispatch is now built into LUNARA FILM Journal Foundation.</strong> ';
+                echo 'The legacy standalone Lunara Film Dispatch Automation plugin loaded first, so the embedded copy stood down for this request. ';
+                echo 'Deactivate the standalone Lunara Film Dispatch Automation plugin to run the unified single-plugin instance.';
+                if ( '' !== $standalone_file && function_exists( 'plugin_basename' ) && function_exists( 'wp_nonce_url' ) && function_exists( 'admin_url' ) ) {
+                    $plugin = plugin_basename( $standalone_file );
+                    $url    = wp_nonce_url( admin_url( 'plugins.php?action=deactivate&plugin=' . rawurlencode( $plugin ) ), 'deactivate-plugin_' . $plugin );
+                    echo ' <a href="' . esc_url( $url ) . '">Deactivate standalone Lunara Film Dispatch</a>';
+                }
+                echo '</p></div>';
+            }
+        );
+    } )();
+} else {
+    if ( ! defined( 'LUNARA_JOURNAL_FOUNDATION_DISPATCH_EMBEDDED' ) ) {
+        define( 'LUNARA_JOURNAL_FOUNDATION_DISPATCH_EMBEDDED', true );
+    }
+    if ( ! defined( 'LUNARA_DISPATCH_VERSION' ) ) {
+        define( 'LUNARA_DISPATCH_VERSION', '3.5.0' );
+    }
+    if ( ! defined( 'LUNARA_DISPATCH_FILE' ) ) {
+        define( 'LUNARA_DISPATCH_FILE', __FILE__ );
+    }
+    if ( ! defined( 'LUNARA_DISPATCH_DIR' ) ) {
+        define( 'LUNARA_DISPATCH_DIR', plugin_dir_path( __FILE__ ) . 'includes/dispatch/' );
+    }
+    if ( ! defined( 'LUNARA_DISPATCH_URL' ) ) {
+        define( 'LUNARA_DISPATCH_URL', function_exists( 'plugin_dir_url' ) ? plugin_dir_url( __FILE__ ) : '' );
+    }
+
+    require_once LUNARA_DISPATCH_DIR . 'class-control-plane-client.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-journal-ingest-bridge.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-prompts.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-sources.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-blocks.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-cadence.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-plugin.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-pitches.php';
+    require_once LUNARA_DISPATCH_DIR . 'class-site-studio.php';
+    if ( function_exists( 'is_admin' ) && is_admin() ) {
+        require_once LUNARA_DISPATCH_DIR . 'class-admin.php';
+    }
+}
 
 // This class is declared inside a condition on purpose. PHP declares a plain
 // top-level class before it runs the file, and OPcache does the same when it
@@ -240,7 +303,7 @@ final class Lunara_Journal_Foundation {
      * @return string[]
      */
     public static function cron_hooks() {
-        return array(
+        $hooks = array(
             self::CRON_HOOK,
             Lunara_Journal_Cadence::HOOK,
             Lunara_Journal_Publishing::HOOK,
@@ -248,6 +311,11 @@ final class Lunara_Journal_Foundation {
             Lunara_Journal_Notion_Sync::CRON_HOOK,
             Lunara_Journal_Automation::OUTBOUND_CRON_HOOK,
         );
+        if ( defined( 'LUNARA_JOURNAL_FOUNDATION_DISPATCH_EMBEDDED' ) && LUNARA_JOURNAL_FOUNDATION_DISPATCH_EMBEDDED ) {
+            $hooks[] = 'lunara_dispatch_scheduled';
+            $hooks[] = 'lunara_dispatch_manual_requested';
+        }
+        return $hooks;
     }
 
     public static function deactivate() {
@@ -260,6 +328,9 @@ final class Lunara_Journal_Foundation {
 
     public static function render_dependency_notice() {
         if ( ! current_user_can( 'manage_options' ) ) {
+            return;
+        }
+        if ( defined( 'LUNARA_JOURNAL_FOUNDATION_DISPATCH_EMBEDDED' ) && LUNARA_JOURNAL_FOUNDATION_DISPATCH_EMBEDDED ) {
             return;
         }
 
@@ -803,6 +874,7 @@ final class Lunara_Journal_Foundation {
                 'acf_available'         => function_exists( 'get_field' ),
                 'fields_native'         => true,
                 'dispatch_version'      => defined( 'LUNARA_DISPATCH_VERSION' ) ? LUNARA_DISPATCH_VERSION : '',
+                'dispatch_embedded'     => defined( 'LUNARA_JOURNAL_FOUNDATION_DISPATCH_EMBEDDED' ) && LUNARA_JOURNAL_FOUNDATION_DISPATCH_EMBEDDED,
                 'dispatch_protocol_compatible' => class_exists( 'Lunara_Dispatch_Control_Plane_Client' )
                     && method_exists( 'Lunara_Dispatch_Control_Plane_Client', 'supports_protocol' )
                     && Lunara_Dispatch_Control_Plane_Client::supports_protocol( Lunara_Journal_Protocol::VERSION ),
@@ -2449,3 +2521,10 @@ Lunara_Journal_Meta_Box::bootstrap();
 register_activation_hook( __FILE__, array( 'Lunara_Journal_Foundation', 'activate' ) );
 register_activation_hook( __FILE__, array( 'Lunara_Journal_Control_Plane', 'activate' ) );
 register_deactivation_hook( __FILE__, array( 'Lunara_Journal_Foundation', 'deactivate' ) );
+if ( defined( 'LUNARA_JOURNAL_FOUNDATION_DISPATCH_EMBEDDED' ) && LUNARA_JOURNAL_FOUNDATION_DISPATCH_EMBEDDED ) {
+    Lunara_Dispatch_Blocks::init();
+    Lunara_Dispatch_Pitches::bootstrap();
+    lunara_dispatch_register_site_studio();
+    add_action( 'plugins_loaded', array( 'Lunara_Dispatch_Plugin', 'instance' ) );
+    register_activation_hook( __FILE__, array( 'Lunara_Dispatch_Plugin', 'on_activate' ) );
+}

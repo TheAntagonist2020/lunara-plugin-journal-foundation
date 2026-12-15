@@ -34,10 +34,11 @@ $brand_lint_keep = array(
 		'=LUNARA Dispatch Automation'               => 1,
 		'Dispatch meta, or LUNARA Dispatch markers' => 1,
 	),
-	'includes/class-lunara-journal-ingest.php'     => array( '=Lunara Dispatch Automation' => 1 ),
-	'includes/class-lunara-journal-provenance.php' => array( '=Lunara Dispatch Automation' => 3 ),
+	'includes/class-lunara-journal-ingest.php'          => array( '=Lunara Dispatch Automation' => 1 ),
+	'includes/class-lunara-journal-provenance.php'      => array( '=Lunara Dispatch Automation' => 3 ),
+	'includes/dispatch/class-journal-ingest-bridge.php' => array( '=Lunara Dispatch Automation' => 1 ),
 	// The Desk wordmark already reads LUNARA FILM: the second word is its own span.
-	'assets/desk/desk.js'                          => array( '<span class="brand-name">LUNARA</span><span class="brand-sub">FILM</span>' => 1 ),
+	'assets/desk/desk.js'                               => array( '<span class="brand-name">LUNARA</span><span class="brand-sub">FILM</span>' => 1 ),
 );
 // @brand-lint-config-end
 
