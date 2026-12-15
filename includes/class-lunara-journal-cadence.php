@@ -16,23 +16,23 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class Lunara_Journal_Cadence {
-	const DAILY_MIN   = 2;
+	const DAILY_MIN   = 3;
 	const DAILY_MAX   = 3;
 	const OPTION_HOLD = 'lunara_journal_cadence_hold';
 	const META        = '_lunara_journal_cadence';
 	const HOOK        = 'lunara_journal_cadence_tick';
 
 	/**
-	 * Site-local slots. News in the morning, a review after lunch, the Oscars
-	 * in the evening. A run files every slot whose time has passed, and stops
-	 * at three drafts for the day.
+	 * Site-local slots. Morning wire at 08:30, midday news/reviews at 13:00,
+	 * and evening Oscars/industry coverage at 18:00. A run files every slot
+	 * whose time has passed, and stops at three drafts for the day.
 	 *
 	 * @var array<int,array{pillar:string,hour:int,minute:int}>
 	 */
 	const SLOTS = array(
-		array( 'pillar' => 'news', 'hour' => 9, 'minute' => 0 ),
-		array( 'pillar' => 'reviews', 'hour' => 14, 'minute' => 0 ),
-		array( 'pillar' => 'oscars', 'hour' => 19, 'minute' => 0 ),
+		array( 'pillar' => 'news', 'hour' => 8, 'minute' => 30 ),
+		array( 'pillar' => 'reviews', 'hour' => 13, 'minute' => 0 ),
+		array( 'pillar' => 'oscars', 'hour' => 18, 'minute' => 0 ),
 	);
 
 	public static function bootstrap() {

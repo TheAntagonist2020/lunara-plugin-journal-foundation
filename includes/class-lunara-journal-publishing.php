@@ -6,6 +6,13 @@ final class Lunara_Journal_Publishing {
     const META = '_lunara_journal_delivery';
     const HOOK = 'lunara_journal_delivery_tick';
     const DUE_HOOK = 'lunara_journal_delivery_due';
+    const DAILY_TARGET = 3;
+    const RESERVE_TARGET = 9;
+    const DELIVERY_SLOTS = array(
+        array( 8, 30 ),
+        array( 13, 0 ),
+        array( 18, 0 ),
+    );
 
     public static function bootstrap() {
         add_action( 'rest_api_init', array( __CLASS__, 'register_routes' ) );
@@ -17,6 +24,10 @@ final class Lunara_Journal_Publishing {
     public static function register_routes() {
         register_rest_route( 'lunara/v1', '/journal/app/publishing', array(
             'methods' => 'GET', 'callback' => array( __CLASS__, 'rest_status' ),
+            'permission_callback' => array( 'Lunara_Journal_Desk_API', 'settings_permissions_check' ),
+        ) );
+        register_rest_route( 'lunara/v1', '/journal/app/cadence-hold', array(
+            'methods' => 'POST', 'callback' => array( __CLASS__, 'rest_cadence_hold' ),
             'permission_callback' => array( 'Lunara_Journal_Desk_API', 'settings_permissions_check' ),
         ) );
         foreach ( array( 'reserve', 'schedule' ) as $action ) {
@@ -41,10 +52,33 @@ final class Lunara_Journal_Publishing {
         return is_wp_error( $allowed ) ? $allowed : self::response( self::status() );
     }
 
+    public static function rest_cadence_hold( WP_REST_Request $request ) {
+        $allowed = Lunara_Journal_Desk_API::settings_permissions_check( $request );
+        if ( is_wp_error( $allowed ) ) { return $allowed; }
+        $body = $request->get_json_params();
+        if ( ! is_array( $body ) || ! array_key_exists( 'hold', $body ) || ! is_bool( $body['hold'] ) || array_diff( array_keys( $body ), array( 'hold' ) ) ) {
+            return self::error( 'lunara_cadence_hold_body', 'Choose whether the cadence hold is on or off.', 400 );
+        }
+        $option = class_exists( 'Lunara_Journal_Cadence' ) ? Lunara_Journal_Cadence::OPTION_HOLD : 'lunara_journal_cadence_hold';
+        update_option( $option, $body['hold'] ? '1' : '0', false );
+        return self::response( array( 'hold' => $body['hold'] ) );
+    }
+
+    /** Count how many of today's staggered delivery slots have opened. */
+    public static function due_daily_slots( DateTimeImmutable $now ) {
+        $due = 0;
+        foreach ( self::DELIVERY_SLOTS as $slot ) {
+            if ( $now >= $now->setTime( (int) $slot[0], (int) $slot[1], 0 ) ) {
+                $due++;
+            }
+        }
+        return min( self::DAILY_TARGET, $due );
+    }
+
     public static function status() {
         $now = new DateTimeImmutable( 'now', wp_timezone() );
         $today = $now->format( 'Y-m-d' );
-        $published = get_posts( array( 'post_type' => 'journal', 'post_status' => 'publish', 'posts_per_page' => 1, 'orderby' => 'date', 'order' => 'DESC' ) );
+        $published = get_posts( array( 'post_type' => 'journal', 'post_status' => 'publish', 'posts_per_page' => 8, 'orderby' => 'date', 'order' => 'DESC' ) );
         $today_query = new WP_Query( array( 'post_type' => 'journal', 'post_status' => 'publish', 'posts_per_page' => 1, 'fields' => 'ids', 'date_query' => array( array( 'after' => $today . ' 00:00:00', 'before' => $today . ' 23:59:59', 'inclusive' => true ) ) ) );
         $scheduled = array(); $reserve = array(); $attention = array();
         foreach ( self::approved_posts() as $post ) {
@@ -57,13 +91,27 @@ final class Lunara_Journal_Publishing {
         }
         usort( $scheduled, static function ( $a, $b ) { return strcmp( $a['publish_at'], $b['publish_at'] ); } );
         $last = ! empty( $published ) ? $published[0] : null;
+        $recent_published = array();
+        foreach ( (array) $published as $live_post ) {
+            if ( ! is_object( $live_post ) || empty( $live_post->ID ) ) { continue; }
+            $recent_published[] = array(
+                'id'       => (int) $live_post->ID,
+                'title'    => get_the_title( $live_post ),
+                'date'     => get_post_time( 'c', true, $live_post ),
+                'modified' => get_post_modified_time( 'c', true, $live_post ),
+                'url'      => get_permalink( $live_post ),
+                'edit_url' => get_edit_post_link( $live_post->ID, 'raw' ),
+            );
+        }
         $config = Lunara_Journal_Control_Plane::get_active_config();
         return array(
             'timezone' => wp_timezone()->getName(), 'today' => $today, 'published_today' => (int) $today_query->found_posts,
             'last_published' => $last ? array( 'id' => $last->ID, 'title' => get_the_title( $last ), 'date' => get_post_time( 'c', true, $last ), 'url' => get_permalink( $last ) ) : null,
+            'recent_published' => $recent_published,
+            'delivery_slots' => array( '08:30', '13:00', '18:00' ),
             'scheduled' => $scheduled, 'reserve' => $reserve, 'attention' => $attention,
-            'target_per_day' => 1, 'reserve_target' => 7, 'ready_count' => count( $reserve ), 'coverage_days' => self::coverage_days( $now, (int) $today_query->found_posts, $reserve, $scheduled ),
-            'cadence' => class_exists( 'Lunara_Journal_Cadence' ) ? array( 'daily_min' => Lunara_Journal_Cadence::DAILY_MIN, 'daily_max' => Lunara_Journal_Cadence::DAILY_MAX, 'hold' => Lunara_Journal_Cadence::hold_is_on(), 'release_note' => Lunara_Journal_Cadence::release_note() ) : array( 'daily_min' => 2, 'daily_max' => 3, 'hold' => true, 'release_note' => '' ),
+            'target_per_day' => self::DAILY_TARGET, 'reserve_target' => self::RESERVE_TARGET, 'ready_count' => count( $reserve ), 'coverage_days' => self::coverage_days( $now, (int) $today_query->found_posts, $reserve, $scheduled ),
+            'cadence' => class_exists( 'Lunara_Journal_Cadence' ) ? array( 'daily_min' => Lunara_Journal_Cadence::DAILY_MIN, 'daily_max' => Lunara_Journal_Cadence::DAILY_MAX, 'hold' => Lunara_Journal_Cadence::hold_is_on(), 'release_note' => Lunara_Journal_Cadence::release_note() ) : array( 'daily_min' => self::DAILY_TARGET, 'daily_max' => self::DAILY_TARGET, 'hold' => true, 'release_note' => '' ),
             'cron' => array( 'disabled' => defined( 'DISABLE_WP_CRON' ) && DISABLE_WP_CRON, 'next_event' => wp_next_scheduled( self::HOOK ), 'requires_server_trigger' => true ),
             'publication' => array( 'enabled' => ! empty( $config['chatgpt']['may_publish'] ), 'can_publish' => current_user_can( 'publish_posts' ) ),
             'last_delivery' => get_option( 'lunara_journal_delivery_result', null ),
@@ -145,23 +193,30 @@ final class Lunara_Journal_Publishing {
         else { delete_post_meta( $post_id, self::META ); }
     }
 
-    /** Count consecutive covered calendar days, respecting every approval's expiry. */
-    public static function coverage_days( DateTimeImmutable $now, $published_today, array $reserve, array $scheduled ) {
+    /** Count consecutive covered calendar days at the daily target, respecting every approval's expiry. */
+    public static function coverage_days( DateTimeImmutable $now, $published_today, array $reserve, array $scheduled, $target_per_day = self::DAILY_TARGET ) {
+        $target = max( 1, (int) $target_per_day );
         $count = 0;
         for ( $offset = 0; $offset < 30; $offset++ ) {
-            $day = $now->setTime( 10, 0 )->modify( '+' . $offset . ' days' );
-            if ( 0 === $offset && $published_today ) { $count++; continue; }
-            $covered = false;
+            $day = $now->setTime( 18, 0 )->modify( '+' . $offset . ' days' );
+            $day_key = $day->format( 'Y-m-d' );
+            $have = ( 0 === $offset ) ? max( 0, (int) $published_today ) : 0;
             foreach ( $scheduled as $item ) {
                 $due = ( new DateTimeImmutable( $item['publish_at'] ) )->setTimezone( $now->getTimezone() );
-                if ( $due->format( 'Y-m-d' ) === $day->format( 'Y-m-d' ) ) { $covered = true; break; }
+                if ( $due->format( 'Y-m-d' ) === $day_key ) { $have++; }
             }
-            if ( ! $covered ) {
+            if ( $have < $target ) {
+                $needed = $target - $have;
                 foreach ( $reserve as $index => $item ) {
-                    if ( strtotime( $item['expires_at'] ) >= max( $now->getTimestamp(), $day->getTimestamp() ) ) { unset( $reserve[$index] ); $covered = true; break; }
+                    if ( $needed <= 0 ) { break; }
+                    if ( strtotime( $item['expires_at'] ) >= max( $now->getTimestamp(), $day->getTimestamp() ) ) {
+                        unset( $reserve[$index] );
+                        $have++;
+                        $needed--;
+                    }
                 }
             }
-            if ( ! $covered ) { break; }
+            if ( $have < $target ) { break; }
             $count++;
         }
         return $count;
@@ -196,31 +251,27 @@ final class Lunara_Journal_Publishing {
                 $left = get_post_meta( $a->ID, self::META, true ); $right = get_post_meta( $b->ID, self::META, true );
                 return ( (int) ( $left['publish_at'] ?? PHP_INT_MAX ) ?: PHP_INT_MAX ) <=> ( (int) ( $right['publish_at'] ?? PHP_INT_MAX ) ?: PHP_INT_MAX );
             } );
+            $due_slots = self::due_daily_slots( $now );
             foreach ( $posts as $post ) {
                 $approval = get_post_meta( $post->ID, self::META, true );
                 if ( self::approval_problem( $post, $approval ) ) { continue; }
                 if ( class_exists( 'Lunara_Journal_Cadence' ) && Lunara_Journal_Cadence::blocks_delivery( $post->ID ) ) { continue; }
-                $cadence_release = class_exists( 'Lunara_Journal_Cadence' ) && Lunara_Journal_Cadence::is_cadence_post( $post->ID ) && ! Lunara_Journal_Cadence::hold_is_on();
                 if ( ! empty( $approval['publish_at'] ) ) {
                     if ( $approval['publish_at'] > time() ) { continue; }
-                } elseif ( (int) $now->format( 'G' ) < 10 || ( $cadence_release ? self::published_today_count( $now ) >= Lunara_Journal_Cadence::DAILY_MAX : self::has_published_today( $now ) ) ) { continue; }
+                } elseif ( $due_slots <= 0 || self::published_today_count( $now ) >= $due_slots ) { continue; }
                 $result = self::deliver( $post->ID );
                 update_option( 'lunara_journal_delivery_result', array( 'at' => gmdate( 'c' ), 'id' => $post->ID, 'published' => ! is_wp_error( $result ), 'message' => is_wp_error( $result ) ? $result->get_error_message() : 'Publication confirmed by WordPress.' ), false );
                 if ( empty( $approval['publish_at'] ) && ! is_wp_error( $result ) ) {
-                    if ( $cadence_release && self::published_today_count( $now ) < Lunara_Journal_Cadence::DAILY_MAX ) { continue; }
+                    if ( self::published_today_count( $now ) < $due_slots ) { continue; }
                     break;
                 }
             }
         } );
     }
 
-    private static function has_published_today( DateTimeImmutable $now ) {
-        return self::published_today_count( $now ) > 0;
-    }
-
-    /** Published Journal entries for the local day, capped at the cadence maximum. */
+    /** Published Journal entries for the local day, capped at the daily target. */
     private static function published_today_count( DateTimeImmutable $now ) {
-        $posts = get_posts( array( 'post_type' => 'journal', 'post_status' => 'publish', 'posts_per_page' => 3, 'fields' => 'ids', 'date_query' => array( array( 'after' => $now->format( 'Y-m-d' ) . ' 00:00:00', 'before' => $now->format( 'Y-m-d' ) . ' 23:59:59', 'inclusive' => true ) ) ) );
+        $posts = get_posts( array( 'post_type' => 'journal', 'post_status' => 'publish', 'posts_per_page' => self::DAILY_TARGET, 'fields' => 'ids', 'date_query' => array( array( 'after' => $now->format( 'Y-m-d' ) . ' 00:00:00', 'before' => $now->format( 'Y-m-d' ) . ' 23:59:59', 'inclusive' => true ) ) ) );
         return is_array( $posts ) ? count( $posts ) : 0;
     }
 

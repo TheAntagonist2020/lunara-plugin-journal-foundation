@@ -2,7 +2,7 @@
 /**
  * Plugin Name: LUNARA FILM Journal Foundation
  * Description: Registers the LUNARA FILM Journal content model, its native editorial fields and editor box, the draft-first scope-gated bridge, the authoritative Control Plane, and the Fast Journal Desk for Dispatch and ChatGPT. It needs no other plugin to run.
- * Version: 1.6.0
+ * Version: 1.7.0
  * Author: LUNARA FILM
  * Requires at least: 6.4
  * Requires PHP: 7.4
@@ -64,7 +64,7 @@ if (
 }
 
 if ( ! defined( 'LUNARA_JOURNAL_FOUNDATION_VERSION' ) ) {
-    define( 'LUNARA_JOURNAL_FOUNDATION_VERSION', '1.6.0' );
+    define( 'LUNARA_JOURNAL_FOUNDATION_VERSION', '1.7.0' );
 }
 if ( ! defined( 'LUNARA_JOURNAL_FOUNDATION_FILE' ) ) {
     define( 'LUNARA_JOURNAL_FOUNDATION_FILE', __FILE__ );

@@ -23,6 +23,10 @@ final class Lunara_Journal_Desk_API {
             'methods' => 'GET, POST', 'callback' => array( __CLASS__, 'rest_media' ),
             'permission_callback' => array( __CLASS__, 'media_permissions_check' ),
         ) );
+        register_rest_route( 'lunara/v1', '/journal/app/drafts', array(
+            'methods' => WP_REST_Server::CREATABLE, 'callback' => array( __CLASS__, 'rest_create_draft' ),
+            'permission_callback' => array( __CLASS__, 'create_permissions_check' ),
+        ) );
         $id_args = array( 'id' => array( 'validate_callback' => array( 'Lunara_Journal_Foundation', 'rest_validate_positive_id' ), 'sanitize_callback' => 'absint' ) );
         register_rest_route( 'lunara/v1', '/journal/app/drafts/(?P<id>\d+)', array(
             'methods' => WP_REST_Server::READABLE, 'callback' => array( __CLASS__, 'rest_workspace' ),
@@ -79,6 +83,53 @@ final class Lunara_Journal_Desk_API {
             return $permission;
         }
         return current_user_can( 'publish_posts' ) ? true : self::error( 'lunara_desk_publish_forbidden', 'You cannot publish Journal entries.', 403 );
+    }
+
+    public static function create_permissions_check( WP_REST_Request $request ) {
+        $permission = self::session_permissions_check( $request, 'manage_options' );
+        if ( is_wp_error( $permission ) ) {
+            return $permission;
+        }
+        return current_user_can( 'edit_posts' ) ? true : self::error( 'lunara_desk_forbidden', 'You cannot create Journal drafts.', 403 );
+    }
+
+    public static function rest_create_draft( WP_REST_Request $request ) {
+        $permission = self::create_permissions_check( $request );
+        if ( is_wp_error( $permission ) ) {
+            return $permission;
+        }
+        $body = self::request_body( $request, array( 'title', 'deck', 'content' ) );
+        if ( is_wp_error( $body ) ) {
+            return $body;
+        }
+        $title = isset( $body['title'] ) && is_string( $body['title'] ) ? trim( sanitize_text_field( $body['title'] ) ) : '';
+        if ( '' === $title || strlen( $title ) > 300 ) {
+            return self::error( 'lunara_desk_invalid_title', 'Enter a headline (up to 300 characters) to start a new draft.', 400 );
+        }
+        $deck = isset( $body['deck'] ) && is_string( $body['deck'] ) ? trim( sanitize_text_field( $body['deck'] ) ) : '';
+        $content = isset( $body['content'] ) && is_string( $body['content'] ) ? wp_kses_post( $body['content'] ) : '';
+        $post_id = wp_insert_post( array(
+            'post_type'    => 'journal',
+            'post_status'  => 'draft',
+            'post_title'   => $title,
+            'post_content' => $content,
+            'post_author'  => get_current_user_id(),
+        ), true );
+        if ( is_wp_error( $post_id ) || ! $post_id ) {
+            return self::error( 'lunara_desk_create_failed', 'Could not create the Journal draft. Try again.', 500 );
+        }
+        if ( '' !== $deck && class_exists( 'Lunara_Journal_Fields' ) ) {
+            Lunara_Journal_Fields::write_field( (int) $post_id, 'journal_deck', $deck );
+        }
+        if ( class_exists( 'Lunara_Journal_Foundation' ) && method_exists( 'Lunara_Journal_Foundation', 'record_bridge_log_entry' ) ) {
+            Lunara_Journal_Foundation::record_bridge_log_entry( (int) $post_id, 'mobile_draft_created', array( 'user_id' => get_current_user_id() ) );
+        }
+        return self::response( array(
+            'id'       => (int) $post_id,
+            'title'    => $title,
+            'status'   => 'draft',
+            'revision' => self::revision_for_post( (int) $post_id ),
+        ) );
     }
 
     public static function media_permissions_check( WP_REST_Request $request ) {

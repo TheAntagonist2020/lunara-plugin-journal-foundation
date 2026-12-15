@@ -128,18 +128,18 @@ require dirname( __DIR__ ) . '/includes/class-lunara-journal-cadence.php';
 require dirname( __DIR__ ) . '/includes/class-lunara-journal-publishing.php';
 
 $chicago = new DateTimeZone( 'America/Chicago' );
-$morning = new DateTimeImmutable( '2026-11-21 08:30:00', $chicago );
+$early_morning = new DateTimeImmutable( '2026-11-21 08:00:00', $chicago );
 $late_morning = new DateTimeImmutable( '2026-11-21 10:15:00', $chicago );
 $afternoon = new DateTimeImmutable( '2026-11-21 15:00:00', $chicago );
 $evening = new DateTimeImmutable( '2026-11-21 20:05:00', $chicago );
 
-cadence_check( array() === Lunara_Journal_Cadence::plan( $morning, 0 ), 'before 9:00 the day has not opened a slot' );
+cadence_check( array() === Lunara_Journal_Cadence::plan( $early_morning, 0 ), 'before 08:30 the day has not opened a slot' );
 $one = Lunara_Journal_Cadence::plan( $late_morning, 0 );
-cadence_check( 1 === count( $one ) && 'news' === $one[0]['pillar'], 'after 9:00 the first slot is news' );
+cadence_check( 1 === count( $one ) && 'news' === $one[0]['pillar'], 'after 08:30 the first slot is news' );
 $two = Lunara_Journal_Cadence::plan( $afternoon, 0 );
-cadence_check( Lunara_Journal_Cadence::DAILY_MIN === count( $two ) && array( 'news', 'reviews' ) === array( $two[0]['pillar'], $two[1]['pillar'] ), 'after 14:00 the plan yields the daily minimum, news then reviews' );
+cadence_check( 2 === count( $two ) && array( 'news', 'reviews' ) === array( $two[0]['pillar'], $two[1]['pillar'] ), 'after 13:00 the plan yields two slots, news then reviews' );
 $three = Lunara_Journal_Cadence::plan( $evening, 0 );
-cadence_check( Lunara_Journal_Cadence::DAILY_MAX === count( $three ) && 'oscars' === $three[2]['pillar'], 'after 19:00 the plan yields three slots and ends on the Oscars' );
+cadence_check( Lunara_Journal_Cadence::DAILY_MIN === count( $three ) && Lunara_Journal_Cadence::DAILY_MAX === count( $three ) && 'oscars' === $three[2]['pillar'], 'after 18:00 the plan yields three slots and ends on the Oscars' );
 $rest = Lunara_Journal_Cadence::plan( $evening, 2 );
 cadence_check( 1 === count( $rest ) && 'oscars' === $rest[0]['pillar'] && 2 === $rest[0]['index'], 'two drafts already filed leave only the evening Oscars slot' );
 cadence_check( array() === Lunara_Journal_Cadence::plan( $evening, 3 ), 'three drafts close the day' );
@@ -186,10 +186,14 @@ update_option( Lunara_Journal_Cadence::OPTION_HOLD, '0' );
 $GLOBALS['posts'] = array();
 $GLOBALS['meta'] = array();
 $GLOBALS['publish_attempts'] = 0;
+$GLOBALS['delivery_now'] = $afternoon;
 cadence_post( 21, 'News draft one' );
 cadence_post( 22, 'Review draft two' );
 cadence_post( 23, 'Oscars draft three' );
 cadence_post( 24, 'Fourth draft stays' );
+Lunara_Journal_Publishing::tick();
+cadence_check( 2 === $GLOBALS['publish_attempts'] && 'draft' === get_post_status( 23 ), 'by afternoon only the first two staggered daily slots release' );
+$GLOBALS['delivery_now'] = $evening;
 Lunara_Journal_Publishing::tick();
 $published = 0;
 foreach ( array( 21, 22, 23, 24 ) as $id ) {
