@@ -204,3 +204,27 @@ test('publishing or rejecting clears an unused schedule choice before returning 
     app.dom.window.close();
   }
 });
+
+test('mobile New story creates a draft and Publishing shows 3/day cadence hold and recently published stories',async()=>{
+  const app=boot((url,opts)=>{
+    if(url.endsWith('/app/drafts')&&opts&&opts.method==='POST')return json({id:42,title:'Breaking Cannes acquisition',status:'draft',revision:'rev1'});
+    if(url.endsWith('/app/publishing'))return json({...publishing(),target_per_day:3,reserve_target:9,delivery_slots:['08:30','13:00','18:00'],cadence:{daily_min:3,daily_max:3,hold:true},recent_published:[{id:9,title:'Live morning dispatch',date:'2026-10-24T14:00:00Z',url:'https://example.com/journal/live',edit_url:'https://example.com/wp-admin/post.php?post=9&action=edit'}]});
+    if(url.endsWith('/app/cadence-hold')&&opts&&opts.method==='POST')return json({hold:false});
+  });
+  await app.flush();
+  app.w.prompt=()=>'Breaking Cannes acquisition';
+  await app.click('[data-action="new-story"]');
+  const created=app.requests.find(r=>r.url.endsWith('/app/drafts')&&r.opts&&r.opts.method==='POST');
+  assert.ok(created,'New story posts to /app/drafts');
+  assert.deepEqual(JSON.parse(created.opts.body),{title:'Breaking Cannes acquisition'});
+  assert.equal(app.d.querySelector('[data-field="title"]').value,'Saved article');
+  await app.click('[data-view="publishing"]');
+  assert.match(app.d.body.textContent,/1 of 3 articles published/);
+  assert.match(app.d.body.textContent,/08:30 · 13:00 · 18:00/);
+  assert.match(app.d.body.textContent,/Live morning dispatch/);
+  await app.click('[data-action="cadence-hold"]');
+  const holdReq=app.requests.find(r=>r.url.endsWith('/app/cadence-hold')&&r.opts&&r.opts.method==='POST');
+  assert.ok(holdReq,'Cadence hold button posts to /app/cadence-hold');
+  assert.deepEqual(JSON.parse(holdReq.opts.body),{hold:false});
+  app.dom.window.close();
+});

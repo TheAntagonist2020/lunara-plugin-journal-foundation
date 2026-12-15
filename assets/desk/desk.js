@@ -238,6 +238,30 @@
       await loadPublishing();
     }catch(error){handleError(error);}finally{state.busy='';render();}
   }
+  async function createDraft(){
+    if(state.busy||!state.online||!leaveAllowed())return;
+    const entered=window.prompt('Headline for the new LUNARA FILM Journal story:');
+    if(entered===null)return;
+    const title=String(entered).trim();
+    if(!title){notify('Enter a headline to start a new draft.',true);render();return;}
+    state.busy='create-draft';render();
+    try{
+      const created=await api('journal/app/drafts',{title});
+      if(!created||!Number(created.id))throw new Error('The new draft could not be opened. Refresh the queue and try again.');
+      state.busy='';
+      await openDraft(Number(created.id));
+      notify('New draft ready. Add your copy, photo, and sources before publishing.');
+    }catch(error){handleError(error);state.busy='';render();}
+  }
+  async function setCadenceHold(hold){
+    if(state.busy||!state.online)return;
+    state.busy='cadence-hold';render();
+    try{
+      const result=await api('journal/app/cadence-hold',{hold:!!hold});
+      notify(result&&result.hold===false?'Daily cadence hold lifted. Approved drafts can now fill all three daily slots.':'Daily cadence hold is on. Approved cadence drafts stay held.');
+      await loadPublishing();
+    }catch(error){handleError(error);}finally{state.busy='';render();}
+  }
   async function reject(){
     if(state.busy||!leaveAllowed())return;state.busy='reject';render();
     try{const id=state.workspace.workspace.id;await api('journal/app/drafts/'+id+'/reject',{expected_revision:state.revision});if(state.desk)state.desk.drafts=state.desk.drafts.filter(item=>item.id!==id);state.view='queue';state.workspace=null;state.draft=null;state.base=null;state.candidate=null;state.scheduleAt='';state.evergreen=false;notify('Removed from the review queue. The draft is retained in WordPress.');const successNotice=state.notice;await loadDesk();if(state.notice&&state.notice.error)state.notice={...successNotice,message:successNotice.message+' The queue could not refresh; use Refresh to reload it.'};}
@@ -317,7 +341,7 @@
   function notice(){return state.notice?'<div class="notice'+(state.notice.error?' error':'')+'" role="'+(state.notice.error?'alert':'status')+'"><div>'+e(state.notice.message)+(state.notice.url?link(state.notice.url,'View on LUNARA FILM'):'')+'</div><button data-action="dismiss" aria-label="Dismiss message">×</button></div>':'';}
   function wireView(){
     const data=state.wire;const availability=data&&data.availability||{};
-    const refresh='<button class="btn primary" data-action="refresh-wire"'+(state.busy||state.wireLoading||!state.online||availability.can_refresh===false?' disabled':'')+'>'+icon('refresh',state.wireLoading)+(state.wireLoading?'Refreshing…':'Refresh sources')+'</button>';
+    const refresh='<button class="btn primary" data-action="refresh-wire"'+(state.busy||state.wireLoading||!state.online||availability.can_refresh===false?' disabled':'')+'>'+icon('refresh',state.wireLoading)+(state.wireLoading?'Refreshing…':'Refresh sources')+'</button><button class="btn quiet" data-action="new-story"'+disabled()+'>New story</button>';
     let html='<div class="page-heading"><div><h1>Stories</h1><p class="muted">Read the sources. Find your angle. Send the worthwhile stories to the writer.</p></div><div class="actions">'+refresh+'</div></div>';
     html+='<form id="wire-filter-form" class="wire-tools"><div class="wire-search"><label class="sr-only" for="wire-search">Search stories</label><input id="wire-search" name="search" type="search" maxlength="200" placeholder="Find a film, filmmaker, or story…" value="'+e(state.wireSearch)+'"'+(state.busy||state.wireRefreshing?' disabled':'')+'><button class="btn quiet" type="submit"'+(state.busy||state.wireRefreshing?' disabled':'')+'>Search</button></div><div class="wire-source"><label class="label" for="wire-source">Source</label><select id="wire-source" name="source"'+(state.busy||state.wireRefreshing?' disabled':'')+'><option value="">All sources</option>'+(data&&Array.isArray(data.sources)?data.sources:[]).map(source=>'<option value="'+e(source.id)+'"'+(state.wireSource===String(source.id)||state.wireSource===String(source.label)?' selected':'')+'>'+e(source.label)+(Number.isFinite(Number(source.count))?' ('+Number(source.count)+')':'')+'</option>').join('')+'</select></div></form>';
     if(state.wireError)html+='<div class="notice error" role="alert"><p>'+e(state.wireError)+(data?' Previously loaded stories are still shown.':'')+'</p></div>';
@@ -337,12 +361,15 @@
     return html;
   }
   function publishingView(){
-    let html='<div class="page-heading"><div><h1>Publishing</h1><p class="muted">A steady Journal, with room to write ahead.</p></div><div class="actions"><button class="btn quiet" data-action="refresh-publishing"'+(state.busy||state.publishingLoading?' disabled':'')+'>'+icon('refresh',state.publishingLoading)+'Refresh</button></div></div>';
+    let html='<div class="page-heading"><div><h1>Publishing</h1><p class="muted">A steady Journal, with three daily slots and room to write ahead.</p></div><div class="actions"><button class="btn primary" data-action="new-story"'+disabled()+'>New story</button><button class="btn quiet" data-action="refresh-publishing"'+(state.busy||state.publishingLoading?' disabled':'')+'>'+icon('refresh',state.publishingLoading)+'Refresh</button></div></div>';
     if(state.publishingError)html+='<div class="notice error" role="alert"><p>'+e(state.publishingError)+(state.publishing?' Previously loaded publishing status is still shown.':'')+'</p></div>';
     if(state.publishingLoading)html+='<p class="loading-line" role="status">Checking publication and your reserve…</p>';
     const data=state.publishing;if(!data)return html;
-    const target=Math.max(1,Number(data.target_per_day)||1),ready=Number(data.ready_count)||0,reserveTarget=Number(data.reserve_target)||7,timezone=data.timezone||'UTC';
-    html+='<div class="publishing-summary"><div><h2>Today</h2><p><strong>'+Number(data.published_today||0)+' of '+target+'</strong> article'+(target===1?'':'s')+' published</p><p class="help">'+e(data.today||'')+' · '+e(timezone)+'</p></div><div><h2>Your reserve</h2><p><strong>'+ready+' of '+reserveTarget+'</strong> approved articles ready</p><p class="help">'+Number(data.coverage_days||0)+' day'+(Number(data.coverage_days)===1?'':'s')+' covered at the current pace.</p></div></div>';
+    const target=Math.max(1,Number(data.target_per_day)||3),ready=Number(data.ready_count)||0,reserveTarget=Number(data.reserve_target)||9,timezone=data.timezone||'UTC';
+    const slots=Array.isArray(data.delivery_slots)&&data.delivery_slots.length?data.delivery_slots.join(' · '):'08:30 · 13:00 · 18:00';
+    html+='<div class="publishing-summary"><div><h2>Today</h2><p><strong>'+Number(data.published_today||0)+' of '+target+'</strong> article'+(target===1?'':'s')+' published</p><p class="help">'+e(data.today||'')+' · '+e(timezone)+' · Slots: '+e(slots)+'</p></div><div><h2>Your reserve</h2><p><strong>'+ready+' of '+reserveTarget+'</strong> approved articles ready</p><p class="help">'+Number(data.coverage_days||0)+' day'+(Number(data.coverage_days)===1?'':'s')+' covered at '+target+'/day.</p></div></div>';
+    const cadence=data.cadence||null;
+    if(cadence)html+='<div class="status-strip"><strong>'+(cadence.hold?'Daily cadence hold is on':'Daily cadence is active ('+Number(cadence.daily_max||target)+'/day)')+'</strong><span>'+(cadence.hold?'Approved cadence drafts wait until you lift the hold.':'Approved reserve drafts fill open daily slots.')+'</span><button class="btn quiet" data-action="cadence-hold" data-hold="'+(cadence.hold?'0':'1')+'"'+disabled()+'>'+(cadence.hold?'Lift hold':'Pause cadence')+'</button></div>';
     const publication=data.publication||{};if(!publication.enabled||!publication.can_publish)html+='<div class="status-strip"><strong>'+(publication.enabled?'Publishing permission is unavailable':'Automatic publishing is disabled')+'</strong><span>Review the Journal settings before approving delivery.</span>'+link(config.settingsUrl,'Open settings','small')+'</div>';
     if(data.cron&&data.cron.disabled)html+='<p class="publishing-warning" role="status">WordPress’s page-visit scheduler is disabled. Timed delivery needs the server’s scheduled trigger; a saved time alone does not confirm it will run.</p>';
     if(data.last_delivery&&data.last_delivery.published===false)html+='<div class="notice error" role="alert"><div><strong>The last delivery did not publish</strong><p>'+e(data.last_delivery.message||'Open the article to review its delivery checks.')+'</p><p class="help">'+e(zonedDate(data.last_delivery.at,timezone))+'</p></div>'+(Number(data.last_delivery.id)>0?'<button class="btn quiet" data-draft="'+Number(data.last_delivery.id)+'"'+disabled()+'>Review article</button>':'')+'</div>';
@@ -353,10 +380,12 @@
     html+=data.scheduled.length?'<ul class="publishing-list">'+data.scheduled.map(item=>'<li><div><h3>'+e(item.title||'Untitled article')+'</h3><p class="small muted">'+e(zonedDate(item.publish_at,timezone)||'Time unavailable')+'</p></div><span class="badge">Scheduled</span></li>').join('')+'</ul>':'<p class="section-empty">No articles are scheduled. Open a saved draft to choose a delivery time.</p>';
     html+='</section><section class="publishing-section"><div class="section-heading"><h2>Approved reserve</h2><button class="link-btn small" data-view="queue"'+disabled()+'>Open draft queue</button></div><p class="help">These articles can fill the daily target automatically. Approve saved, checked drafts here only when they are ready to go live.</p>';
     html+=data.reserve.length?'<ul class="publishing-list">'+data.reserve.map(item=>'<li><div><h3>'+e(item.title||'Untitled article')+'</h3><p class="small muted">Approved'+(item.expires_at?' · Expires '+e(zonedDate(item.expires_at,timezone)):'')+'</p></div><button class="btn quiet" data-draft="'+Number(item.id)+'"'+disabled()+'>Review & schedule</button></li>').join('')+'</ul>':'<p class="section-empty">Your reserve is empty. Review a draft and approve it for the daily reserve to write ahead.</p>';
+    const recent=Array.isArray(data.recent_published)?data.recent_published:[];
+    if(recent.length)html+='</section><section class="publishing-section"><div class="section-heading"><h2>Recently published</h2><span class="small muted">'+recent.length+' live</span></div><p class="help">Open a live story to check it or update breaking details in WordPress.</p><ul class="publishing-list">'+recent.map(item=>'<li><div><h3>'+e(item.title||'Untitled article')+'</h3><p class="small muted">'+e(zonedDate(item.date,timezone))+'</p></div><div class="actions">'+link(item.url,'View','small')+(item.edit_url?link(item.edit_url,'Update','small'):'')+'</div></li>').join('')+'</ul>';
     return html+'</section>';
   }
   function queueView(){
-    const refresh='<button class="btn quiet" data-action="refresh"'+disabled()+'>'+icon('refresh',state.busy==='open')+'Refresh</button>';
+    const refresh='<button class="btn primary" data-action="new-story"'+disabled()+'>New story</button><button class="btn quiet" data-action="refresh"'+disabled()+'>'+icon('refresh',state.busy==='open')+'Refresh</button>';
     let html=header('Draft queue','THE JOURNAL','Your next story starts here.',refresh);
     if(!state.desk)return html+'<div class="empty"><p>'+ (state.notice?'The queue could not be loaded. Use Refresh to try again.':'Loading your Journal drafts…')+'</p></div>';
     const d=state.desk.dispatch||{};const last=d.last_run||{};
@@ -465,6 +494,8 @@
       case 'media-library':await loadMedia(1);break;
       case 'dismiss':state.notice=null;render();break;
       case 'refresh':await loadDesk();break;
+      case 'new-story':await createDraft();break;
+      case 'cadence-hold':await setCadenceHold(button.dataset.hold==='1');break;
       case 'refresh-wire':await loadWire(true);break;
       case 'refresh-publishing':await loadPublishing();break;
       case 'save':await saveDraft();break;
