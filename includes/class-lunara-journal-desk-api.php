@@ -5,6 +5,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/class-lunara-journal-fields.php';
+require_once __DIR__ . '/class-lunara-journal-image-framing.php';
 
 final class Lunara_Journal_Desk_API {
     const MAX_BODY_BYTES = 300000;
@@ -19,15 +20,19 @@ final class Lunara_Journal_Desk_API {
             array( 'methods' => WP_REST_Server::READABLE, 'callback' => array( __CLASS__, 'rest_settings' ), 'permission_callback' => array( __CLASS__, 'settings_permissions_check' ) ),
             array( 'methods' => WP_REST_Server::CREATABLE, 'callback' => array( __CLASS__, 'rest_save_settings' ), 'permission_callback' => array( __CLASS__, 'settings_permissions_check' ) ),
         ) );
+        $id_args = array( 'id' => array( 'validate_callback' => array( 'Lunara_Journal_Foundation', 'rest_validate_positive_id' ), 'sanitize_callback' => 'absint' ) );
         register_rest_route( 'lunara/v1', '/journal/app/media', array(
             'methods' => 'GET, POST', 'callback' => array( __CLASS__, 'rest_media' ),
             'permission_callback' => array( __CLASS__, 'media_permissions_check' ),
+        ) );
+        register_rest_route( 'lunara/v1', '/journal/app/media/(?P<id>\d+)/crop', array(
+            'methods' => WP_REST_Server::CREATABLE, 'callback' => array( __CLASS__, 'rest_crop_media' ),
+            'permission_callback' => array( __CLASS__, 'media_crop_permissions_check' ), 'args' => $id_args,
         ) );
         register_rest_route( 'lunara/v1', '/journal/app/drafts', array(
             'methods' => WP_REST_Server::CREATABLE, 'callback' => array( __CLASS__, 'rest_create_draft' ),
             'permission_callback' => array( __CLASS__, 'create_permissions_check' ),
         ) );
-        $id_args = array( 'id' => array( 'validate_callback' => array( 'Lunara_Journal_Foundation', 'rest_validate_positive_id' ), 'sanitize_callback' => 'absint' ) );
         register_rest_route( 'lunara/v1', '/journal/app/drafts/(?P<id>\d+)', array(
             'methods' => WP_REST_Server::READABLE, 'callback' => array( __CLASS__, 'rest_workspace' ),
             'permission_callback' => array( __CLASS__, 'draft_permissions_check' ), 'args' => $id_args,
@@ -119,7 +124,8 @@ final class Lunara_Journal_Desk_API {
             return self::error( 'lunara_desk_create_failed', 'Could not create the Journal draft. Try again.', 500 );
         }
         if ( '' !== $deck && class_exists( 'Lunara_Journal_Fields' ) ) {
-            Lunara_Journal_Fields::write_field( (int) $post_id, 'journal_deck', $deck );
+            $clean_deck = Lunara_Journal_Fields::sanitize( 'journal_deck', $deck );
+            Lunara_Journal_Fields::set( (int) $post_id, 'journal_deck', function_exists( 'wp_slash' ) ? wp_slash( $clean_deck ) : $clean_deck );
         }
         if ( class_exists( 'Lunara_Journal_Foundation' ) && method_exists( 'Lunara_Journal_Foundation', 'record_bridge_log_entry' ) ) {
             Lunara_Journal_Foundation::record_bridge_log_entry( (int) $post_id, 'mobile_draft_created', array( 'user_id' => get_current_user_id() ) );
@@ -136,6 +142,152 @@ final class Lunara_Journal_Desk_API {
         $permission = self::session_permissions_check( $request );
         if ( is_wp_error( $permission ) ) { return $permission; }
         return current_user_can( 'upload_files' ) ? true : self::error( 'lunara_desk_media_forbidden', 'You cannot manage images.', 403 );
+    }
+
+    public static function media_crop_permissions_check( WP_REST_Request $request ) {
+        $permission = self::media_permissions_check( $request );
+        if ( is_wp_error( $permission ) ) { return $permission; }
+        $media_id = absint( $request->get_param( 'id' ) );
+        if ( ! $media_id || ! current_user_can( 'edit_post', $media_id ) ) {
+            return self::error( 'lunara_desk_media_forbidden', 'You cannot crop the selected image.', 403 );
+        }
+        return true;
+    }
+
+    /** Non-destructive, non-upscaling image crop & resize for Journal Desk framing. */
+    public static function rest_crop_media( WP_REST_Request $request ) {
+        $permission = self::media_crop_permissions_check( $request );
+        if ( is_wp_error( $permission ) ) { return $permission; }
+        $attachment_id = absint( $request->get_param( 'id' ) );
+        if ( ! $attachment_id || ! wp_attachment_is_image( $attachment_id ) || ! in_array( (string) get_post_mime_type( $attachment_id ), array( 'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif' ), true ) ) {
+            return self::error( 'lunara_desk_invalid_image', 'Choose an existing image from your media library.', 400 );
+        }
+        if ( function_exists( 'get_post' ) ) {
+            $attachment = get_post( $attachment_id );
+            if ( is_object( $attachment ) && isset( $attachment->post_type ) && 'attachment' !== $attachment->post_type ) {
+                return self::error( 'lunara_desk_invalid_image', 'Choose an existing image from your media library.', 400 );
+            }
+        }
+        $body = self::request_body( $request, array( 'aspect', 'slot', 'focal_x', 'focal_y', 'zoom', 'fit', 'crop_rect', 'target_width', 'target_height', 'post_id', 'expected_revision' ) );
+        if ( is_wp_error( $body ) ) { return $body; }
+        if ( array_key_exists( 'aspect', $body ) && ( ! is_string( $body['aspect'] ) || ! Lunara_Journal_Image_Framing::is_valid_aspect( $body['aspect'] ) ) ) {
+            return self::error( 'lunara_desk_invalid_framing', 'Choose a supported aspect ratio to crop.', 400 );
+        }
+        if ( array_key_exists( 'slot', $body ) && '' !== (string) $body['slot'] && '' === Lunara_Journal_Image_Framing::sanitize_slot( $body['slot'] ) ) {
+            return self::error( 'lunara_desk_invalid_framing', 'The requested framing slot is not supported.', 400 );
+        }
+        if ( array_key_exists( 'focal_x', $body ) && ( ! is_numeric( $body['focal_x'] ) || (float) $body['focal_x'] < 0 || (float) $body['focal_x'] > 100 ) ) {
+            return self::error( 'lunara_desk_invalid_framing', 'Focal X must be between 0 and 100.', 400 );
+        }
+        if ( array_key_exists( 'focal_y', $body ) && ( ! is_numeric( $body['focal_y'] ) || (float) $body['focal_y'] < 0 || (float) $body['focal_y'] > 100 ) ) {
+            return self::error( 'lunara_desk_invalid_framing', 'Focal Y must be between 0 and 100.', 400 );
+        }
+        if ( array_key_exists( 'zoom', $body ) && ( ! is_numeric( $body['zoom'] ) || (float) $body['zoom'] < 100 || (float) $body['zoom'] > 160 ) ) {
+            return self::error( 'lunara_desk_invalid_framing', 'Zoom must be between 100 and 160.', 400 );
+        }
+        if ( array_key_exists( 'fit', $body ) && ( ! is_string( $body['fit'] ) || ! in_array( strtolower( trim( $body['fit'] ) ), array( 'cover', 'contain', 'full' ), true ) ) ) {
+            return self::error( 'lunara_desk_invalid_framing', 'Image fit must be cover or contain.', 400 );
+        }
+        if ( array_key_exists( 'crop_rect', $body ) ) {
+            if ( ! is_array( $body['crop_rect'] ) || array_diff( array_keys( $body['crop_rect'] ), array( 'x', 'y', 'w', 'h' ) ) || null === Lunara_Journal_Image_Framing::sanitize_crop_rect( $body['crop_rect'] ) ) {
+                return self::error( 'lunara_desk_invalid_framing', 'Crop rectangle coordinates are invalid.', 400 );
+            }
+        }
+        foreach ( array( 'target_width', 'target_height' ) as $dim_key ) {
+            if ( array_key_exists( $dim_key, $body ) && ( ! is_numeric( $body[ $dim_key ] ) || (int) $body[ $dim_key ] < 1 || (int) $body[ $dim_key ] > 20000 ) ) {
+                return self::error( 'lunara_desk_invalid_framing', 'Requested crop dimensions must be between 1 and 20,000 pixels.', 400 );
+            }
+        }
+
+        $post_id = 0;
+        if ( array_key_exists( 'post_id', $body ) ) {
+            if ( ! is_int( $body['post_id'] ) || $body['post_id'] < 1 ) {
+                return self::error( 'lunara_desk_invalid_request', 'Draft ID must be a positive integer.', 400 );
+            }
+            $post_id = $body['post_id'];
+            if ( ! current_user_can( 'edit_post', $post_id ) ) {
+                return self::error( 'lunara_desk_forbidden', 'You cannot edit this Journal draft.', 403 );
+            }
+            $draft = self::editable_post( $post_id, true );
+            if ( is_wp_error( $draft ) ) { return $draft; }
+            $expected = isset( $body['expected_revision'] ) ? $body['expected_revision'] : null;
+            if ( ! is_string( $expected ) || ! preg_match( '/^[a-f0-9]{64}$/D', $expected ) ) {
+                return self::error( 'lunara_desk_revision_required', 'Open this draft before cropping its featured image.', 400 );
+            }
+        }
+
+        $slot   = isset( $body['slot'] ) ? Lunara_Journal_Image_Framing::sanitize_slot( $body['slot'] ) : '';
+        $aspect = isset( $body['aspect'] )
+            ? Lunara_Journal_Image_Framing::sanitize_aspect( $body['aspect'] )
+            : ( '' !== $slot ? Lunara_Journal_Image_Framing::default_aspect_for_slot( $slot ) : '16:9' );
+        $crop_args = array(
+            'aspect'  => $aspect,
+            'slot'    => '' !== $slot ? $slot : Lunara_Journal_Image_Framing::default_slot_for_aspect( $aspect ),
+            'focal_x' => array_key_exists( 'focal_x', $body ) ? $body['focal_x'] : Lunara_Journal_Image_Framing::DEFAULT_X,
+            'focal_y' => array_key_exists( 'focal_y', $body ) ? $body['focal_y'] : Lunara_Journal_Image_Framing::DEFAULT_Y,
+            'zoom'    => array_key_exists( 'zoom', $body ) ? $body['zoom'] : Lunara_Journal_Image_Framing::DEFAULT_ZOOM,
+            'fit'     => array_key_exists( 'fit', $body ) ? $body['fit'] : Lunara_Journal_Image_Framing::DEFAULT_FIT,
+            'post_id' => $post_id,
+        );
+        if ( isset( $body['crop_rect'] ) ) { $crop_args['crop_rect'] = $body['crop_rect']; }
+        if ( isset( $body['target_width'] ) ) { $crop_args['target_width'] = (int) $body['target_width']; }
+        if ( isset( $body['target_height'] ) ) { $crop_args['target_height'] = (int) $body['target_height']; }
+
+        $execute_crop = static function () use ( $attachment_id, $crop_args, $post_id, $body ) {
+            if ( $post_id > 0 ) {
+                $draft = self::editable_post( $post_id, true );
+                if ( is_wp_error( $draft ) ) { return $draft; }
+                if ( ! hash_equals( self::revision_for_post( $post_id ), (string) $body['expected_revision'] ) ) {
+                    return self::error( 'lunara_desk_revision_conflict', 'This draft changed elsewhere. Reload it before cropping.', 409 );
+                }
+            }
+            $crop_result = Lunara_Journal_Image_Framing::crop_attachment( $attachment_id, $crop_args );
+            if ( is_wp_error( $crop_result ) ) { return $crop_result; }
+            $attached_to_post = $post_id > 0 && $attachment_id === (int) get_post_thumbnail_id( $post_id );
+            if ( $attached_to_post ) {
+                $target_slot = $crop_args['slot'];
+                $slot_payload = array(
+                    'focal_x'       => isset( $crop_result['focal_x'] ) ? (int) $crop_result['focal_x'] : Lunara_Journal_Image_Framing::sanitize_focal_x( $crop_args['focal_x'] ),
+                    'focal_y'       => isset( $crop_result['focal_y'] ) ? (int) $crop_result['focal_y'] : Lunara_Journal_Image_Framing::sanitize_focal_y( $crop_args['focal_y'] ),
+                    'zoom'          => isset( $crop_result['zoom'] ) ? (int) $crop_result['zoom'] : Lunara_Journal_Image_Framing::sanitize_zoom( $crop_args['zoom'] ),
+                    'fit'           => isset( $crop_result['fit'] ) ? (string) $crop_result['fit'] : Lunara_Journal_Image_Framing::sanitize_fit( $crop_args['fit'] ),
+                    'aspect'        => $crop_args['aspect'],
+                    'attachment_id' => $attachment_id,
+                    'crop_url'      => isset( $crop_result['url'] ) ? (string) $crop_result['url'] : '',
+                    'crop_width'    => isset( $crop_result['width'] ) ? (int) $crop_result['width'] : 0,
+                    'crop_height'   => isset( $crop_result['height'] ) ? (int) $crop_result['height'] : 0,
+                );
+                if ( isset( $crop_result['crop_rect'] ) && is_array( $crop_result['crop_rect'] ) ) {
+                    $slot_payload['crop_rect'] = $crop_result['crop_rect'];
+                }
+                $save_framing = array( 'slots' => array( $target_slot => $slot_payload ) );
+                if ( 'journal_hero' === $target_slot || 'hero_banner' === $target_slot ) {
+                    $save_framing['focal_x'] = $slot_payload['focal_x'];
+                    $save_framing['focal_y'] = $slot_payload['focal_y'];
+                    $save_framing['zoom']    = $slot_payload['zoom'];
+                    $save_framing['fit']     = $slot_payload['fit'];
+                }
+                Lunara_Journal_Image_Framing::save_post_framing( $post_id, $save_framing, $attachment_id, false );
+                Lunara_Journal_Image_Guard::clear_cache( $post_id );
+                Lunara_Journal_Fast_Desk::invalidate_cache();
+            }
+            $response = array(
+                'cropped'          => true,
+                'attachment_id'    => $attachment_id,
+                'aspect'           => $crop_args['aspect'],
+                'slot'             => $crop_args['slot'],
+                'attached_to_post' => $attached_to_post,
+                'crop'             => $crop_result,
+                'crops'            => Lunara_Journal_Image_Framing::get_attachment_crops( $attachment_id ),
+                'framing'          => Lunara_Journal_Image_Framing::get_attachment_framing( $attachment_id ),
+            );
+            if ( $post_id > 0 ) {
+                $response['revision'] = self::revision_for_post( $post_id );
+            }
+            return self::response( $response );
+        };
+
+        return $post_id > 0 ? self::with_lock( 'draft-' . $post_id, $execute_crop ) : $execute_crop();
     }
 
     /** Keep core upload validation and permissions; expose only image-picker fields. */
@@ -177,7 +329,18 @@ final class Lunara_Journal_Desk_API {
         $images = array();
         foreach ( $items as $item ) {
             if ( ! in_array( $item['mime_type'] ?? '', array( 'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif' ), true ) || ! current_user_can( 'edit_post', $item['id'] ) ) { continue; }
-            $images[] = array( 'id' => (int) $item['id'], 'url' => esc_url_raw( $item['source_url'] ), 'thumbnail' => esc_url_raw( $item['media_details']['sizes']['medium']['source_url'] ?? $item['source_url'] ), 'title' => sanitize_text_field( $item['title']['raw'] ?? wp_strip_all_tags( $item['title']['rendered'] ?? '' ) ), 'alt' => (string) ( $item['alt_text'] ?? '' ), 'width' => (int) ( $item['media_details']['width'] ?? 0 ), 'height' => (int) ( $item['media_details']['height'] ?? 0 ) );
+            $media_id = (int) $item['id'];
+            $images[] = array(
+                'id'        => $media_id,
+                'url'       => esc_url_raw( $item['source_url'] ),
+                'thumbnail' => esc_url_raw( $item['media_details']['sizes']['medium']['source_url'] ?? $item['source_url'] ),
+                'title'     => sanitize_text_field( $item['title']['raw'] ?? wp_strip_all_tags( $item['title']['rendered'] ?? '' ) ),
+                'alt'       => (string) ( $item['alt_text'] ?? '' ),
+                'width'     => (int) ( $item['media_details']['width'] ?? 0 ),
+                'height'    => (int) ( $item['media_details']['height'] ?? 0 ),
+                'crops'     => Lunara_Journal_Image_Framing::get_attachment_crops( $media_id ),
+                'framing'   => Lunara_Journal_Image_Framing::get_attachment_framing( $media_id ),
+            );
         }
         $headers = $result->get_headers();
         return self::response( array( 'images' => $images, 'total_pages' => (int) ( $headers['X-WP-TotalPages'] ?? 1 ) ) );
@@ -281,6 +444,7 @@ final class Lunara_Journal_Desk_API {
         }
         $payload = rest_ensure_response( $result )->get_data();
         $payload['workspace']['title'] = (string) $post->post_title;
+        $payload['workspace']['framing'] = Lunara_Journal_Image_Framing::workspace_framing( $post->ID );
         $payload['revision'] = $revision;
         return self::response( $payload );
     }
@@ -290,7 +454,7 @@ final class Lunara_Journal_Desk_API {
         if ( is_wp_error( $permission ) ) {
             return $permission;
         }
-        $body = self::request_body( $request, array( 'expected_revision', 'title', 'content', 'excerpt', 'acf', 'featured_media' ) );
+        $body = self::request_body( $request, array( 'expected_revision', 'title', 'content', 'excerpt', 'acf', 'featured_media', 'framing' ) );
         if ( is_wp_error( $body ) ) {
             return $body;
         }
@@ -311,7 +475,14 @@ final class Lunara_Journal_Desk_API {
         if ( isset( $body['acf'] ) && array_key_exists( $section_key, $body['acf'] ) && ! Lunara_Journal_Fields::is_section_selection( $body['acf'][ $section_key ] ) ) {
             return self::error( 'lunara_bridge_unknown_section', 'Choose an existing Journal Section. Nothing was saved.', 400 );
         }
-        return self::with_lock( 'draft-' . absint( $request['id'] ), static function () use ( $request, $body ) {
+        $validated_framing = null;
+        if ( array_key_exists( 'framing', $body ) ) {
+            $validated_framing = Lunara_Journal_Image_Framing::validate_framing_payload( $body['framing'] );
+            if ( is_wp_error( $validated_framing ) ) {
+                return $validated_framing;
+            }
+        }
+        return self::with_lock( 'draft-' . absint( $request['id'] ), static function () use ( $request, $body, $validated_framing ) {
             $post = self::check_draft_revision( $request );
             if ( is_wp_error( $post ) ) {
                 return $post;
@@ -320,12 +491,15 @@ final class Lunara_Journal_Desk_API {
             if ( ! $body ) {
                 return self::error( 'lunara_desk_empty_update', 'There are no draft changes to save.', 400 );
             }
-            $proxy = self::foundation_request( 'POST', '/journal/desk/drafts/' . $post->ID . '/save-validate', $post->ID, $body );
+            $proxy_body = $body;
+            unset( $proxy_body['framing'] );
+            $proxy = self::foundation_request( 'POST', '/journal/desk/drafts/' . $post->ID . '/save-validate', $post->ID, $proxy_body );
             $permission = Lunara_Journal_Foundation::rest_permissions_check( $proxy );
             if ( is_wp_error( $permission ) || true !== $permission ) {
                 return $permission;
             }
-            $image_id = get_post_thumbnail_id( $post->ID );
+            $previous_thumb_id = (int) get_post_thumbnail_id( $post->ID );
+            $image_id = $previous_thumb_id;
             if ( array_key_exists( 'featured_media', $body ) ) {
                 $image_id = $body['featured_media'];
                 if ( ! is_int( $image_id ) || $image_id < 1 || ! wp_attachment_is_image( $image_id ) || ! in_array( get_post_mime_type( $image_id ), array( 'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif' ), true ) ) {
@@ -336,12 +510,17 @@ final class Lunara_Journal_Desk_API {
             if ( $has_alt && ( ! is_string( $body['acf']['journal_image_alt'] ) || strlen( $body['acf']['journal_image_alt'] ) > 2000 ) ) {
                 return self::error( 'lunara_desk_invalid_alt', 'Use plain text for the image description (up to 2,000 bytes).', 400 );
             }
+            $has_framing = is_array( $validated_framing );
             $image_write = array_key_exists( 'featured_media', $body ) || ( $image_id && $has_alt );
             if ( $image_write && ( ! current_user_can( 'upload_files' ) || ! current_user_can( 'edit_post', $image_id ) ) ) {
                 return self::error( 'lunara_desk_media_forbidden', 'You cannot edit the selected image.', 403 );
             }
+            $image_changed = false;
             if ( $image_write ) {
-                if ( (int) get_post_thumbnail_id( $post->ID ) !== $image_id ) { set_post_thumbnail( $post->ID, $image_id ); }
+                if ( $previous_thumb_id !== (int) $image_id ) {
+                    set_post_thumbnail( $post->ID, $image_id );
+                    $image_changed = true;
+                }
                 if ( (int) get_post_thumbnail_id( $post->ID ) !== (int) $image_id ) {
                     return new WP_Error( 'lunara_desk_image_failed', 'The featured image could not be verified. Reload the draft before retrying.', array( 'status' => 500, 'partial_save' => true ) );
                 }
@@ -354,8 +533,18 @@ final class Lunara_Journal_Desk_API {
                 }
                 Lunara_Journal_Image_Guard::clear_cache( $post->ID );
             }
+            if ( $has_framing || $image_changed ) {
+                Lunara_Journal_Image_Framing::save_post_framing(
+                    $post->ID,
+                    $has_framing ? $validated_framing : array(),
+                    (int) $image_id,
+                    $image_changed
+                );
+                Lunara_Journal_Image_Guard::clear_cache( $post->ID );
+                Lunara_Journal_Fast_Desk::invalidate_cache();
+            }
             $result = Lunara_Journal_Fast_Desk::rest_save_validate( $proxy );
-            if ( $image_write && is_wp_error( $result ) ) {
+            if ( ( $image_write || $has_framing ) && is_wp_error( $result ) ) {
                 return new WP_Error( 'lunara_desk_partial_save', 'The image was saved, but the article save could not be confirmed. Reload the saved draft before retrying.', array( 'status' => 500, 'partial_save' => true ) );
             }
             return self::with_revision( $result, $post->ID );
@@ -446,13 +635,40 @@ final class Lunara_Journal_Desk_API {
         }
         $all_meta = get_post_meta( $post_id );
         $meta = array();
+        $framing_keys = array(
+            '_thumbnail_id',
+            '_lunara_focal_x',
+            '_lunara_focal_y',
+            '_lunara_image_zoom',
+            '_lunara_image_fit',
+            '_lunara_image_framing_slots',
+        );
         foreach ( is_array( $all_meta ) ? $all_meta : array() as $key => $value ) {
-            if ( ( 0 === strpos( $key, 'journal_' ) && ! preg_match( '/^journal_(validation_|last_|bridge_update_count|bridge_audit_summary)/', $key ) ) || '_thumbnail_id' === $key ) {
+            if ( ( 0 === strpos( $key, 'journal_' ) && ! preg_match( '/^journal_(validation_|last_|bridge_update_count|bridge_audit_summary)/', $key ) ) || in_array( $key, $framing_keys, true ) ) {
                 $meta[$key] = $value;
             }
         }
         ksort( $meta );
-        return hash( 'sha256', wp_json_encode( array( 'id' => $post->ID, 'type' => $post->post_type, 'status' => $post->post_status, 'title' => $post->post_title, 'content' => $post->post_content, 'excerpt' => $post->post_excerpt, 'modified' => $post->post_modified_gmt, 'featured_media' => get_post_thumbnail_id( $post->ID ), 'image_alt' => get_post_meta( get_post_thumbnail_id( $post->ID ), '_wp_attachment_image_alt', true ), 'meta' => $meta ) ) );
+        $thumb_id = (int) get_post_thumbnail_id( $post->ID );
+        return hash( 'sha256', wp_json_encode( array(
+            'id'             => $post->ID,
+            'type'           => $post->post_type,
+            'status'         => $post->post_status,
+            'title'          => $post->post_title,
+            'content'        => $post->post_content,
+            'excerpt'        => $post->post_excerpt,
+            'modified'       => $post->post_modified_gmt,
+            'featured_media' => $thumb_id,
+            'image_alt'      => $thumb_id ? get_post_meta( $thumb_id, '_wp_attachment_image_alt', true ) : '',
+            'image_crops'    => $thumb_id ? get_post_meta( $thumb_id, '_lunara_image_crops', true ) : '',
+            'image_framing'  => $thumb_id ? array(
+                get_post_meta( $thumb_id, '_lunara_focal_x', true ),
+                get_post_meta( $thumb_id, '_lunara_focal_y', true ),
+                get_post_meta( $thumb_id, '_lunara_image_zoom', true ),
+                get_post_meta( $thumb_id, '_lunara_image_fit', true ),
+            ) : array(),
+            'meta'           => $meta,
+        ) ) );
     }
 
     private static function editable_post( $id, $writing ) {

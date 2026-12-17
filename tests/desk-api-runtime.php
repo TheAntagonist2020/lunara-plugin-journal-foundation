@@ -318,3 +318,143 @@ $result=Lunara_Journal_Desk_API::rest_media($upload);
 desk_assert($result->get_data()['images'][0]['id']===15, 'Successful upload must return a selection without changing the draft.');
 desk_assert($GLOBALS['desk_media_proxy']->get_param('post')===null && $GLOBALS['desk_media_proxy']->get_param('status')===null && isset($GLOBALS['desk_media_proxy']->get_file_params()['file']), 'Uploads must forward only the file, never arbitrary post or status mutations.');
 echo "Desk media upload and paging contracts passed.\n";
+
+// --- Create Draft with Deck (verifies Lunara_Journal_Fields::set fix) ---
+function wp_kses_post( $value ) { return strip_tags( (string) $value, '<p><a><em><strong><blockquote><ul><ol><li><br>' ); }
+function wp_insert_post( $args, $wp_error = false ) {
+    unset( $wp_error );
+    $GLOBALS['desk_created_posts'][] = $args;
+    $GLOBALS['desk_post']->post_title   = $args['post_title'];
+    $GLOBALS['desk_post']->post_content = $args['post_content'];
+    $GLOBALS['desk_post']->post_status  = $args['post_status'];
+    return 42;
+}
+$GLOBALS['desk_caps']['edit_posts'] = true;
+$create_req = desk_request( array( 'title' => 'Breaking Cannes Acquisition', 'deck' => "Studio's Theatrical Bet", 'content' => '<p>First paragraph.</p>' ), 'POST' );
+$created = Lunara_Journal_Desk_API::rest_create_draft( $create_req );
+desk_assert( ! is_wp_error( $created ), 'rest_create_draft with deck must succeed without fatal undefined method.' );
+$created_data = $created->get_data();
+desk_assert( 42 === $created_data['id'] && 'draft' === $created_data['status'] && is_string( $created_data['revision'] ), 'Created draft must return ID, draft status, and revision.' );
+desk_assert( "Studio's Theatrical Bet" === get_post_meta( 42, 'journal_deck', true ), 'rest_create_draft must persist journal_deck via Lunara_Journal_Fields::set().' );
+desk_assert( in_array( 'mobile_draft_created', $GLOBALS['desk_calls'], true ), 'rest_create_draft must record mobile_draft_created audit entry.' );
+
+// --- Image Framing Save, Revision, Workspace & Crop Endpoint ---
+$crop_dir = sys_get_temp_dir() . '/lunara-desk-api-crop-' . getmypid();
+@mkdir( $crop_dir, 0777, true );
+$crop_src_9  = $crop_dir . '/still-9.jpg';
+$crop_src_15 = $crop_dir . '/still-15.jpg';
+file_put_contents( $crop_src_9, 'fixture-9' );
+file_put_contents( $crop_src_15, 'fixture-15' );
+$GLOBALS['desk_crop_files'] = array( 9 => $crop_src_9, 15 => $crop_src_15 );
+$GLOBALS['desk_crop_meta']  = array(
+    9  => array( 'width' => 1600, 'height' => 900 ),
+    15 => array( 'width' => 1200, 'height' => 800 ),
+);
+function get_attached_file( $id ) { return $GLOBALS['desk_crop_files'][ (int) $id ] ?? ''; }
+function wp_get_attachment_metadata( $id ) { return $GLOBALS['desk_crop_meta'][ (int) $id ] ?? array(); }
+function wp_get_upload_dir() { return array( 'basedir' => sys_get_temp_dir() . '/lunara-desk-api-crop-' . getmypid(), 'baseurl' => 'https://example.com/uploads', 'error' => false ); }
+class Desk_Mock_Image_Editor {
+    private $w = 0; private $h = 0;
+    public function crop( $x, $y, $w, $h, $dst_w, $dst_h, $crop = false ) {
+        unset( $x, $y, $w, $h, $crop );
+        $this->w = (int) $dst_w;
+        $this->h = (int) $dst_h;
+        return true;
+    }
+    public function save( $dest = null ) {
+        file_put_contents( (string) $dest, 'cropped' );
+        return array( 'path' => (string) $dest, 'file' => basename( (string) $dest ), 'width' => $this->w, 'height' => $this->h );
+    }
+}
+function wp_get_image_editor( $file ) {
+    return is_file( $file ) ? new Desk_Mock_Image_Editor() : new WP_Error( 'missing', 'Missing file' );
+}
+
+Lunara_Journal_Desk_API::register_rest_routes();
+desk_assert( isset( $GLOBALS['desk_routes']['/journal/app/media/(?P<id>\d+)/crop'] ), 'Crop route must be registered.' );
+
+// 1. Validation & permissions fail closed before mutations.
+$writes_before = $GLOBALS['desk_writes'];
+$bad_framing_save = Lunara_Journal_Desk_API::rest_save( desk_request( array(
+    'expected_revision' => Lunara_Journal_Desk_API::revision_for_post( 42 ),
+    'framing'           => array( 'focal_x' => 150, 'slots' => array( 'card' => array( 'zoom' => 110 ) ) ),
+) ) );
+desk_assert( desk_error( $bad_framing_save, 'lunara_desk_invalid_framing' ) && $writes_before === $GLOBALS['desk_writes'], 'Out-of-range framing must fail before any DB write.' );
+
+$GLOBALS['desk_thumbnail'] = 9;
+$rev = Lunara_Journal_Desk_API::revision_for_post( 42 );
+$framing_save = Lunara_Journal_Desk_API::rest_save( desk_request( array(
+    'expected_revision' => $rev,
+    'framing'           => array(
+        'focal_x' => 30,
+        'focal_y' => 25,
+        'zoom'    => 130,
+        'fit'     => 'contain',
+        'slots'   => array(
+            'card' => array( 'focal_x' => 18, 'focal_y' => 42, 'zoom' => 115, 'fit' => 'cover', 'aspect' => '4:3' ),
+        ),
+    ),
+) ) );
+desk_assert( ! is_wp_error( $framing_save ) && $framing_save->get_data()['revision'] !== $rev, 'Saving framing must succeed and advance draft revision.' );
+$ws = Lunara_Journal_Desk_API::rest_workspace( desk_request( array(), 'GET' ) )->get_data();
+desk_assert( 30 === $ws['workspace']['framing']['focal_x'] && 'contain' === $ws['workspace']['framing']['fit'] && 18 === $ws['workspace']['framing']['slots']['card']['focal_x'], 'Workspace must return saved global and per-slot framing.' );
+
+// 2. Crop endpoint checks permissions, stale revisions, and non-upscaling bounds.
+$crop_req = desk_request( array(
+    'aspect'            => '16:9',
+    'slot'              => 'journal_hero',
+    'focal_x'           => 28,
+    'focal_y'           => 22,
+    'zoom'              => 120,
+    'fit'               => 'cover',
+    'target_width'      => 4000, // exceeds 1600px source width!
+    'post_id'           => 42,
+    'expected_revision' => $rev, // stale!
+) );
+$crop_req->set_param( 'id', 9 );
+$stale_crop = Lunara_Journal_Desk_API::rest_crop_media( $crop_req );
+desk_assert( desk_error( $stale_crop, 'lunara_desk_revision_conflict' ), 'Cropping attached media with stale draft revision must return 409 conflict.' );
+
+$GLOBALS['desk_caps']['edit_post'] = false;
+desk_assert( desk_error( Lunara_Journal_Desk_API::rest_crop_media( $crop_req ), 'lunara_desk_media_forbidden' ), 'Crop endpoint must enforce edit_post permission on attachment.' );
+$GLOBALS['desk_caps']['edit_post'] = true;
+
+$crop_req->set_body( json_encode( array(
+    'aspect'            => '16:9',
+    'slot'              => 'journal_hero',
+    'focal_x'           => 28,
+    'focal_y'           => 22,
+    'zoom'              => 120,
+    'fit'               => 'cover',
+    'target_width'      => 4000,
+    'post_id'           => 42,
+    'expected_revision' => Lunara_Journal_Desk_API::revision_for_post( 42 ),
+) ) );
+$cropped = Lunara_Journal_Desk_API::rest_crop_media( $crop_req );
+desk_assert( ! is_wp_error( $cropped ), 'Authorized crop request with current revision must succeed.' );
+$cropped_data = $cropped->get_data();
+desk_assert( true === $cropped_data['cropped'] && true === $cropped_data['attached_to_post'] && $cropped_data['crop']['width'] <= 1600 && $cropped_data['crop']['height'] <= 900, 'Cropped dimensions must never upscale past 1600x900 source.' );
+desk_assert( isset( $cropped_data['crops']['16:9']['url'] ) && ! empty( $cropped_data['revision'] ), 'Crop response must return saved crops map and updated draft revision.' );
+
+// Cropping an unattached media item (15 != 9) must not mutate post 42.
+$crop_unattached = desk_request( array( 'aspect' => '4:3', 'slot' => 'card', 'focal_x' => 50, 'focal_y' => 30, 'target_width' => 600 ) );
+$crop_unattached->set_param( 'id', 15 );
+$unattached_res = Lunara_Journal_Desk_API::rest_crop_media( $crop_unattached )->get_data();
+desk_assert( false === $unattached_res['attached_to_post'] && 600 === $unattached_res['crop']['width'] && 450 === $unattached_res['crop']['height'], 'Unattached image crop must succeed without modifying post.' );
+
+// rest_media must expose crops and framing without leaking description.
+$media_after_crop = Lunara_Journal_Desk_API::rest_media( desk_request( array(), 'GET' ) )->get_data();
+desk_assert( isset( $media_after_crop['images'][0]['crops']['4:3']['url'] ) && isset( $media_after_crop['images'][0]['framing'] ) && ! isset( $media_after_crop['images'][0]['description'] ), 'Media picker must include crops and framing safely.' );
+
+// Changing featured_media from 9 to 15 must clear stale crop_url from attachment 9 in post slots.
+$swap_save = Lunara_Journal_Desk_API::rest_save( desk_request( array(
+    'expected_revision' => Lunara_Journal_Desk_API::revision_for_post( 42 ),
+    'featured_media'    => 15,
+) ) );
+desk_assert( ! is_wp_error( $swap_save ), 'Replacing featured media must succeed.' );
+$slots_after_swap = get_post_meta( 42, '_lunara_image_framing_slots', true );
+desk_assert( empty( $slots_after_swap['journal_hero']['crop_url'] ), 'Replacing featured_media must clear stale crop_url from prior attachment.' );
+
+foreach ( glob( $crop_dir . '/*' ) ?: array() as $f ) { @unlink( $f ); }
+@rmdir( $crop_dir );
+echo "Desk create-draft deck and framing crop contracts passed.\n";

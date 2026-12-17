@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "test": "node --test tests/*.test.cjs",
-    "test:geometry": "node tests/public-geometry-policy-browser.js"
+    "test:geometry": "node tests/public-geometry-policy-browser.js && node tests/desk-framing-browser.js"
   },
   "devDependencies": {
     "jsdom": "26.1.0",

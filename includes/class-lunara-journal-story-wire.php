@@ -164,12 +164,18 @@ final class Lunara_Journal_Story_Wire {
             if ( ! isset( $sources[$source] ) ) { $sources[$source] = array( 'id' => $source_id, 'label' => $source, 'count' => 0 ); }
             $sources[$source]['count']++;
             $match = $coverage[self::canonical_url( $item['url'] )] ?? array();
+            $blocked = ! empty( $item['image_blocked'] );
             $story = array(
                 'id' => self::text( $pitch['id'] ?? '', 80 ), 'title' => self::display_text( $item['title'], 250 ),
                 'url' => self::safe_url( $item['url'] ), 'source' => $source,
                 'summary' => self::display_text( $item['description'] ?? '', 900 ),
-                'image_url' => empty( $item['image_blocked'] ) ? self::safe_url( $item['image_url'] ?? '' ) : '',
-                'published_at' => self::published_at( $item ), 'status' => 'pending',
+                'image_url' => $blocked ? '' : self::safe_url( $item['image_url'] ?? '' ),
+                'image_width' => ( ! $blocked && isset( $item['image_width'] ) && is_numeric( $item['image_width'] ) ) ? max( 0, (int) $item['image_width'] ) : 0,
+                'image_height' => ( ! $blocked && isset( $item['image_height'] ) && is_numeric( $item['image_height'] ) ) ? max( 0, (int) $item['image_height'] ) : 0,
+                'image_credit' => $blocked ? '' : self::display_text( $item['image_credit'] ?? '', 180 ),
+                'published_at' => self::published_at( $item ),
+                'created_at' => self::created_at_iso( $pitch['created_at'] ?? '' ),
+                'status' => 'pending',
                 'covered' => ! empty( $match ), 'coverage_url' => (string) ( $match['url'] ?? '' ),
                 'coverage_status' => (string) ( $match['status'] ?? '' ),
             );
@@ -212,10 +218,35 @@ final class Lunara_Journal_Story_Wire {
     private static function published_at( array $item ) {
         if ( empty( $item['published_at'] ) || ! is_scalar( $item['published_at'] ) ) { return ''; }
         $raw = trim( (string) $item['published_at'] );
+        if ( '' === $raw || 0 === strpos( $raw, '0000-00-00' ) ) { return ''; }
         // Do not let strtotime's relative-date grammar invent a source timestamp.
         if ( ! preg_match( '/\b(?:19|20)\d{2}\b/', $raw ) ) { return ''; }
-        $timestamp = strtotime( $raw );
+        $normalized = preg_replace( '/\s+at\s+/i', ' ', $raw );
+        $normalized = is_string( $normalized ) ? trim( $normalized ) : $raw;
+        $has_tz = (bool) preg_match( '/(?:Z|[+-]\d{2}:?\d{2}|\b(?:GMT|UTC)\b)\s*$/i', $normalized );
+        $tz = $has_tz
+            ? new DateTimeZone( 'UTC' )
+            : ( function_exists( 'wp_timezone' ) ? wp_timezone() : new DateTimeZone( 'UTC' ) );
+        $dt = date_create_immutable( $normalized, $tz );
+        if ( $dt instanceof DateTimeImmutable ) {
+            return gmdate( 'c', $dt->getTimestamp() );
+        }
+        $timestamp = strtotime( $normalized );
         return false === $timestamp ? '' : gmdate( 'c', $timestamp );
+    }
+
+    private static function created_at_iso( $raw ) {
+        if ( ! is_scalar( $raw ) ) { return ''; }
+        $raw = trim( (string) $raw );
+        if ( '' === $raw || 0 === strpos( $raw, '0000-00-00' ) || ! preg_match( '/\b(?:19|20)\d{2}\b/', $raw ) ) {
+            return '';
+        }
+        $dt = date_create_immutable( $raw, new DateTimeZone( 'UTC' ) );
+        if ( $dt instanceof DateTimeImmutable ) {
+            return gmdate( 'c', $dt->getTimestamp() );
+        }
+        $ts = strtotime( $raw );
+        return false === $ts ? '' : gmdate( 'c', $ts );
     }
 
     /** Bound the coverage scan; compare URLs, never fuzzy headlines. */

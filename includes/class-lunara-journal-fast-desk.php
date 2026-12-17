@@ -549,8 +549,14 @@ final class Lunara_Journal_Fast_Desk {
                 'attached'          => ! empty( $image['attached'] ),
                 'usable'            => ! empty( $image['usable'] ),
                 'preferred_quality' => ! empty( $image['preferred_quality'] ),
+                'url'               => isset( $image['url'] ) ? (string) $image['url'] : '',
+                'thumbnail'         => self::draft_thumbnail_url( $image ),
+                'width'             => isset( $image['width'] ) ? (int) $image['width'] : 0,
+                'height'            => isset( $image['height'] ) ? (int) $image['height'] : 0,
                 'dimensions'        => isset( $image['dimensions'] ) ? $image['dimensions'] : '',
                 'aspect_ratio'      => isset( $image['aspect_ratio'] ) ? $image['aspect_ratio'] : 0,
+                'framing'           => isset( $image['framing'] ) && is_array( $image['framing'] ) ? $image['framing'] : ( class_exists( 'Lunara_Journal_Image_Framing' ) ? Lunara_Journal_Image_Framing::get_framing( $post->ID, 'card' ) : array() ),
+                'crops'             => isset( $image['crops'] ) && is_array( $image['crops'] ) ? $image['crops'] : array(),
                 'warnings'          => isset( $image['warnings'] ) ? $image['warnings'] : array(),
                 'errors'            => isset( $image['errors'] ) ? $image['errors'] : array(),
             ),
@@ -611,6 +617,7 @@ final class Lunara_Journal_Fast_Desk {
             'excerpt'        => (string) $post->post_excerpt,
             'featured_media' => (int) get_post_thumbnail_id( $post->ID ),
             'image'          => Lunara_Journal_Image_Guard::inspect( $post->ID ),
+            'framing'        => class_exists( 'Lunara_Journal_Image_Framing' ) ? Lunara_Journal_Image_Framing::workspace_framing( $post->ID ) : array(),
             'terms'          => array(
                 'sections' => wp_get_post_terms( $post->ID, 'journal_section', array( 'fields' => 'names' ) ),
                 'topics'   => wp_get_post_terms( $post->ID, 'journal_topic', array( 'fields' => 'names' ) ),
@@ -717,6 +724,17 @@ final class Lunara_Journal_Fast_Desk {
             return is_array( $data ) ? $data : array();
         }
         return is_array( $response ) ? $response : array();
+    }
+
+    private static function draft_thumbnail_url( array $image ) {
+        $attachment_id = isset( $image['attachment_id'] ) ? absint( $image['attachment_id'] ) : 0;
+        if ( $attachment_id > 0 && function_exists( 'wp_get_attachment_image_src' ) ) {
+            $thumb = wp_get_attachment_image_src( $attachment_id, 'medium' );
+            if ( is_array( $thumb ) && ! empty( $thumb[0] ) ) {
+                return (string) $thumb[0];
+            }
+        }
+        return isset( $image['url'] ) ? (string) $image['url'] : '';
     }
 
     private static function elapsed_ms( $started ) {

@@ -130,7 +130,7 @@ function wp_safe_remote_get( $url, $args = array() ) {
     if ( 'https://example.com/source-story' === $url ) {
         return array(
             'response' => array( 'code' => 200 ),
-            'body' => '<html><head><meta property="og:image" content="http://cdn.example.com/source-lead.jpg?w=1200&amp;h=675"></head></html>',
+            'body' => '<html><head><meta property="og:image" content="http://cdn.example.com/source-lead.jpg?w=1200&amp;h=675"><meta property="og:image:width" content="1920"><meta property="og:image:height" content="1080"></head></html>',
         );
     }
     return new WP_Error( 'unexpected_url', 'Unexpected test URL.' );
@@ -448,9 +448,11 @@ dispatch_runtime_assert( Lunara_Dispatch_Feed_Fetcher::MAX_FEED_BYTES === $feed_
 dispatch_runtime_assert( true === $feed_args['reject_unsafe_urls'] && 2 === $feed_args['redirection'], 'feed HTTP safety arguments were not applied', $failures );
 dispatch_runtime_assert( null === $http_args_callback, 'temporary feed HTTP filter leaked after fetch', $failures );
 $source_origin = '';
-$source_image = $feed_fetcher->resolve_source_story_image( 'https://example.com/source-story', $source_origin );
+$source_dims   = array();
+$source_image  = $feed_fetcher->resolve_source_story_image( 'https://example.com/source-story', $source_origin, $source_dims );
 dispatch_runtime_assert( 'https://cdn.example.com/source-lead.jpg' === $source_image, 'source-story Open Graph image was not normalized correctly', $failures );
 dispatch_runtime_assert( 'article_open_graph' === $source_origin, 'source-story Open Graph origin was not retained', $failures );
+dispatch_runtime_assert( 1920 === ( $source_dims['width'] ?? 0 ) && 1080 === ( $source_dims['height'] ?? 0 ), 'source-story Open Graph dimensions were not captured', $failures );
 
 dispatch_runtime_assert( Lunara_Journal_Ingest_HTML::$calls > 0, 'Dispatch bypassed the canonical Foundation sanitizer', $failures );
 dispatch_runtime_assert( 'unchecked' === $payload['acf']['journal_validation_status'], 'HTML normalization incorrectly marked editorial validation complete', $failures );

@@ -218,4 +218,31 @@ Lunara_Journal_Story_Wire::rest_refresh( wire_request() );
 wire_check( 'another-owner' === get_option( Lunara_Journal_Story_Wire::LOCK_OPTION ), 'refresh deleted another worker lock' );
 wire_check( 0 === $GLOBALS['wire_worker_runs'], 'discovery invoked or queued the paid worker' );
 
+// Feedly "Month D, YYYY at HH:MMAM/PM" and zero-date handling + image dimensions/credit + image_blocked suppression.
+$recent_ts    = time() - ( time() % 60 ) - 3600;
+$feedly_date  = gmdate( 'F j, Y \a\t h:iA', $recent_ts );
+$feedly_story = wire_story( 'Festival feature debut acquires distribution', 'https://example.com/feedly-film', 'A theatrical film.', $feedly_date );
+$feedly_story['image_width']  = 1600;
+$feedly_story['image_height'] = 900;
+$feedly_story['image_credit'] = 'Courtesy of <em>Distributor</em>';
+
+$zero_date_story = wire_story( 'Undated archival film restoration', 'https://example.com/zero-date-film', 'A cinema restoration.', '0000-00-00 00:00:00' );
+$zero_date_story['image_width']   = 1200;
+$zero_date_story['image_height']  = 800;
+$zero_date_story['image_credit']  = 'Should stay hidden';
+$zero_date_story['image_blocked'] = true;
+
+$p_feedly = wire_pitch( $feedly_story );
+$p_feedly['created_at'] = gmdate( 'Y-m-d H:i:s', $recent_ts + 60 );
+$p_zero = wire_pitch( $zero_date_story );
+
+Lunara_Dispatch_Pitches::$records = array( $p_feedly, $p_zero );
+$wire_meta_res = Lunara_Journal_Story_Wire::rest_list( wire_request() )->get_data();
+wire_check( 2 === count( $wire_meta_res['stories'] ) && 1 === $wire_meta_res['counts']['undated'], 'Zero-date story must count as undated while Feedly date parses cleanly.' );
+$s_feedly = $wire_meta_res['stories'][0];
+$s_zero   = $wire_meta_res['stories'][1];
+wire_check( 1600 === $s_feedly['image_width'] && 900 === $s_feedly['image_height'] && 'Courtesy of Distributor' === $s_feedly['image_credit'], 'Story Wire must expose sanitized image dimensions and credit.' );
+wire_check( gmdate( 'c', $recent_ts ) === $s_feedly['published_at'] && gmdate( 'c', $recent_ts + 60 ) === $s_feedly['created_at'], 'Feedly timestamp and pitch created_at must normalize to UTC ISO-8601.' );
+wire_check( '' === $s_zero['published_at'] && '' === $s_zero['image_url'] && 0 === $s_zero['image_width'] && 0 === $s_zero['image_height'] && '' === $s_zero['image_credit'], 'Zero date must clear published_at and image_blocked must suppress URL, dimensions, and credit.' );
+
 echo "Story Wire behavior checks passed.\n";

@@ -54,6 +54,17 @@ final class Lunara_Journal_Image_Guard {
             'meets_hard_minimum'         => false,
             'meets_preferred_dimensions' => false,
             'alt_text'                   => '',
+            'framing'                    => array(
+                'focal_x'         => 50,
+                'focal_y'         => 30,
+                'zoom'            => 100,
+                'fit'             => 'cover',
+                'object_position' => '50% 30%',
+                'img_style'       => '--lunara-focal-x:50%;--lunara-focal-y:30%;--lunara-image-zoom:100;--lunara-image-fit:cover;object-position:50% 30%;object-fit:cover;',
+                'has_custom'      => false,
+                'slots'           => array(),
+            ),
+            'crops'                      => array(),
             'errors'                     => array(),
             'warnings'                   => array(),
             'requirements'               => array(
@@ -64,6 +75,20 @@ final class Lunara_Journal_Image_Guard {
         );
 
         $attachment_id = absint( get_post_thumbnail_id( $post_id ) );
+        if ( class_exists( 'Lunara_Journal_Image_Framing' ) ) {
+            $wf                = Lunara_Journal_Image_Framing::workspace_framing( $post_id );
+            $result['framing'] = array(
+                'focal_x'         => (int) $wf['focal_x'],
+                'focal_y'         => (int) $wf['focal_y'],
+                'zoom'            => (int) $wf['zoom'],
+                'fit'             => (string) $wf['fit'],
+                'object_position' => (string) $wf['object_position'],
+                'img_style'       => isset( $wf['img_style'] ) ? (string) $wf['img_style'] : '',
+                'has_custom'      => ! empty( $wf['has_custom'] ),
+                'slots'           => isset( $wf['slots'] ) && is_array( $wf['slots'] ) ? $wf['slots'] : array(),
+            );
+            $result['crops']   = isset( $wf['crops'] ) && is_array( $wf['crops'] ) ? $wf['crops'] : array();
+        }
         if ( ! $attachment_id ) {
             $result['errors'][] = 'Featured image is required.';
             return self::$cache[ $post_id ] = $result;
