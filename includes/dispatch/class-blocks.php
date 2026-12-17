@@ -224,30 +224,144 @@ class Lunara_Dispatch_Blocks {
         return ob_get_clean();
     }
 
+    private static function slot_for_layout($layout) {
+        return 'hero' === $layout ? 'journal_hero' : 'card';
+    }
+
+    private static function target_aspect_for_layout($layout) {
+        switch ($layout) {
+            case 'hero':
+                return '16:9';
+            case 'list':
+            case 'rail':
+                return '1:1';
+            default:
+                return '4:3';
+        }
+    }
+
+    private static function resolve_image_style($post_id, $slot, $attachment_id, $is_cropped) {
+        if ($post_id <= 0 && $attachment_id <= 0) {
+            return '';
+        }
+        if (class_exists('Lunara_Journal_Image_Framing')) {
+            return Lunara_Journal_Image_Framing::img_style_attr($post_id, $slot, $attachment_id, $is_cropped);
+        }
+        if (class_exists('Lunara_Image_Framing') && method_exists('Lunara_Image_Framing', 'get_framing')) {
+            try {
+                $ref = new ReflectionMethod('Lunara_Image_Framing', 'get_framing');
+                $f = $ref->getNumberOfParameters() >= 2
+                    ? Lunara_Image_Framing::get_framing($post_id, $slot, $attachment_id)
+                    : Lunara_Image_Framing::get_framing($post_id);
+            } catch (Throwable $error) {
+                $f = null;
+            }
+            if (is_array($f) && (!empty($f['has_custom']) || $is_cropped)) {
+                $fit   = (isset($f['fit']) && in_array($f['fit'], array('contain', 'full'), true)) ? 'contain' : 'cover';
+                $pos_x = $is_cropped ? 50 : max(0, min(100, (int) ($f['focal_x'] ?? 50)));
+                $pos_y = $is_cropped ? 50 : max(0, min(100, (int) ($f['focal_y'] ?? 30)));
+                $zoom  = $is_cropped ? 100 : max(100, min(160, (int) ($f['zoom'] ?? 100)));
+                $parts = array(
+                    '--lunara-focal-x:' . $pos_x . '%',
+                    '--lunara-focal-y:' . $pos_y . '%',
+                    '--lunara-image-zoom:' . $zoom,
+                    '--lunara-image-fit:' . $fit,
+                    'object-position:' . $pos_x . '% ' . $pos_y . '%',
+                    'object-fit:' . $fit,
+                );
+                if (!$is_cropped && 'cover' === $fit && $zoom > 100) {
+                    $parts[] = 'transform-origin:' . $pos_x . '% ' . $pos_y . '%';
+                    $parts[] = 'transform:scale(' . number_format($zoom / 100, 2, '.', '') . ')';
+                }
+                return implode(';', $parts) . ';';
+            }
+        }
+        return '';
+    }
+
+    private static function render_card_image($post_id, $layout) {
+        $slot          = self::slot_for_layout($layout);
+        $target_aspect = self::target_aspect_for_layout($layout);
+        $sizes         = self::image_sizes_for($layout);
+        $attachment_id = ($post_id > 0 && function_exists('get_post_thumbnail_id')) ? absint(get_post_thumbnail_id($post_id)) : 0;
+
+        if ($attachment_id > 0) {
+            $slot_data = null;
+            if (class_exists('Lunara_Image_Framing') && method_exists('Lunara_Image_Framing', 'resolve_slot_image_data')) {
+                $slot_data = Lunara_Image_Framing::resolve_slot_image_data($post_id, $slot, $attachment_id, $target_aspect);
+            } elseif (class_exists('Lunara_Journal_Image_Framing')) {
+                $slot_data = Lunara_Journal_Image_Framing::resolve_slot_image_data($post_id, $slot, $attachment_id, $target_aspect);
+            }
+
+            if (
+                is_array($slot_data)
+                && !empty($slot_data['is_cropped'])
+                && !empty($slot_data['url'])
+                && !empty($slot_data['width'])
+                && !empty($slot_data['height'])
+            ) {
+                $cw    = (int) $slot_data['width'];
+                $ch    = (int) $slot_data['height'];
+                $src_w = isset($slot_data['source_width']) ? (int) $slot_data['source_width'] : 0;
+                $src_h = isset($slot_data['source_height']) ? (int) $slot_data['source_height'] : 0;
+                if ($cw > 0 && $ch > 0 && (0 === $src_w || $cw <= $src_w) && (0 === $src_h || $ch <= $src_h)) {
+                    $alt = '';
+                    if (function_exists('get_post_meta')) {
+                        $alt = trim((string) get_post_meta($attachment_id, '_wp_attachment_image_alt', true));
+                    }
+                    if ('' === $alt && function_exists('get_the_title')) {
+                        $alt = (string) get_the_title($post_id);
+                    }
+                    $loading       = 'hero' === $layout ? 'eager' : 'lazy';
+                    $fetchpriority = 'hero' === $layout ? 'high' : 'auto';
+                    $img_sizes     = 'hero' === $layout ? $sizes : 'auto, ' . $sizes;
+                    $style         = self::resolve_image_style($post_id, $slot, $attachment_id, true);
+                    $img_html      = sprintf(
+                        '<img src="%s" width="%d" height="%d" alt="%s" loading="%s" fetchpriority="%s" decoding="async" sizes="%s"%s />',
+                        esc_url((string) $slot_data['url']),
+                        $cw,
+                        $ch,
+                        esc_attr($alt),
+                        esc_attr($loading),
+                        esc_attr($fetchpriority),
+                        esc_attr($img_sizes),
+                        '' !== $style ? ' style="' . esc_attr($style) . '"' : ''
+                    );
+                    return self::normalize_thumbnail_html($img_html, $layout);
+                }
+            }
+        }
+
+        $style = self::resolve_image_style($post_id, $slot, $attachment_id, false);
+        $image_attributes = 'hero' === $layout
+            ? array('loading' => 'eager', 'fetchpriority' => 'high', 'sizes' => $sizes, 'decoding' => 'async')
+            : array('loading' => 'lazy', 'fetchpriority' => 'auto', 'sizes' => $sizes, 'decoding' => 'async');
+        if ('' !== $style) {
+            $image_attributes['style'] = $style;
+        }
+        $thumb_size = 'hero' === $layout ? 'large' : 'medium_large';
+        if (function_exists('get_the_post_thumbnail')) {
+            $thumb_html = get_the_post_thumbnail($post_id, $thumb_size, $image_attributes);
+        } else {
+            ob_start();
+            the_post_thumbnail($thumb_size, $image_attributes);
+            $thumb_html = (string) ob_get_clean();
+        }
+        return self::normalize_thumbnail_html($thumb_html, $layout);
+    }
+
     private static function render_card($attributes, $layout) {
         $show_image = !empty($attributes['showImage']);
         $show_excerpt = !empty($attributes['showExcerpt']);
         $show_date = !empty($attributes['showDate']);
         $show_type = !empty($attributes['showType']) && taxonomy_exists('journal_type');
-        $terms = $show_type ? get_the_terms(get_the_ID(), 'journal_type') : array();
+        $post_id = function_exists('get_the_ID') ? (int) get_the_ID() : 0;
+        $terms = $show_type ? get_the_terms($post_id, 'journal_type') : array();
         ?>
         <article class="lunara-journal-card lunara-journal-card--<?php echo esc_attr($layout); ?>">
             <?php if ($show_image && has_post_thumbnail()) : ?>
                 <a class="lunara-journal-card__image" href="<?php the_permalink(); ?>">
-                    <?php
-                    $sizes = self::image_sizes_for($layout);
-                    $image_attributes = 'hero' === $layout
-                        ? array('loading' => 'eager', 'fetchpriority' => 'high', 'sizes' => $sizes)
-                        : array('loading' => 'lazy', 'fetchpriority' => 'auto', 'sizes' => $sizes);
-                    if (function_exists('get_the_post_thumbnail')) {
-                        $thumb_html = get_the_post_thumbnail(get_the_ID(), $layout === 'hero' ? 'large' : 'medium_large', $image_attributes);
-                    } else {
-                        ob_start();
-                        the_post_thumbnail($layout === 'hero' ? 'large' : 'medium_large', $image_attributes);
-                        $thumb_html = (string) ob_get_clean();
-                    }
-                    echo self::normalize_thumbnail_html($thumb_html, $layout);
-                    ?>
+                    <?php echo self::render_card_image($post_id, $layout); ?>
                 </a>
             <?php endif; ?>
             <div class="lunara-journal-card__body">

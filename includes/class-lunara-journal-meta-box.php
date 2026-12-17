@@ -188,6 +188,10 @@ final class Lunara_Journal_Meta_Box {
             echo '<dt>' . esc_html( $label ) . '</dt>';
             echo '<dd>' . esc_html( '' !== $value ? $value : 'Not recorded' ) . '</dd>';
         }
+        if ( class_exists( 'Lunara_Journal_Image_Framing' ) ) {
+            echo '<dt>Image Framing</dt>';
+            echo '<dd>' . esc_html( Lunara_Journal_Image_Framing::provenance_summary( (int) $post->ID ) ) . '</dd>';
+        }
         echo '</dl>';
     }
 

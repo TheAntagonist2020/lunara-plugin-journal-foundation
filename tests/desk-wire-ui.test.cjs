@@ -228,3 +228,62 @@ test('mobile New story creates a draft and Publishing shows 3/day cadence hold a
   assert.deepEqual(JSON.parse(holdReq.opts.body),{hold:false});
   app.dom.window.close();
 });
+
+test('Story Wire shows image dimensions and resilient dates; Publishing renders framed thumbnails cleanly', async () => {
+  const feedlyStory = {
+    ...pending,
+    id: 'p_feedly',
+    title: 'Feedly date story',
+    image_width: 1600,
+    image_height: 900,
+    published_at: 'August 12, 2026 at 03:54PM',
+  };
+  const zeroDateStory = {
+    ...pending,
+    id: 'p_zero',
+    title: 'Zero date story',
+    published_at: '0000-00-00 00:00:00',
+  };
+  const app = boot((url) => {
+    if (url.includes('/app/wire?')) return json(wire([feedlyStory, zeroDateStory]));
+    if (url.endsWith('/app/publishing')) {
+      return json({
+        ...publishing(),
+        recent_published: [
+          {
+            id: 9,
+            title: 'Live story with thumbnail',
+            date: '2026-10-24 14:00:00',
+            published_at: '2026-10-24T14:00:00Z',
+            url: 'https://example.com/journal/live',
+            thumbnail: 'https://example.com/thumb-live.jpg',
+            framing: { focal_x: 22, focal_y: 41, zoom: 120, fit: 'cover' },
+          },
+          {
+            id: 10,
+            title: 'Live story without thumbnail',
+            date: '0000-00-00 00:00:00',
+            url: 'https://example.com/journal/no-thumb',
+          },
+        ],
+      });
+    }
+  });
+  await app.flush();
+  const wireImgs = app.d.querySelectorAll('.wire-image');
+  assert.equal(wireImgs[0].getAttribute('width'), '1600');
+  assert.equal(wireImgs[0].getAttribute('height'), '900');
+  assert.match(app.d.querySelectorAll('.wire-meta')[0].textContent, /1600 × 900/);
+  assert.ok(app.d.querySelectorAll('.wire-meta time').length === 1, 'Feedly date renders <time> while zero-date falls back');
+  assert.match(app.d.querySelectorAll('.wire-meta')[1].textContent, /Date unavailable/);
+
+  await app.click('[data-view="publishing"]');
+  const thumb = app.d.querySelector('.publishing-thumb');
+  assert.ok(thumb, 'Publishing recently published item with thumbnail must render framed img');
+  assert.equal(thumb.src, 'https://example.com/thumb-live.jpg');
+  assert.equal(thumb.style.objectPosition, '22% 41%');
+  assert.equal(thumb.style.objectFit, 'cover');
+  assert.equal(app.d.querySelectorAll('.publishing-thumb').length, 1, 'Item without thumbnail omits img cleanly');
+  app.dom.window.close();
+});
+

@@ -152,4 +152,59 @@ $hold_res=Lunara_Journal_Publishing::rest_cadence_hold($hold_req)->get_data();
 check($hold_res['hold']===false&&get_option('lunara_journal_cadence_hold')==='0','cadence hold endpoint lifts hold cleanly');
 $bad_hold=new WP_REST_Request('POST');$bad_hold->set_body(json_encode(array('hold'=>'yes')));
 check(is_wp_error(Lunara_Journal_Publishing::rest_cadence_hold($bad_hold)),'cadence hold rejects non-boolean payload');
+
+// Enriched status() media, framing, crops & timestamp normalization assertions.
+class WP_Query {
+    public $found_posts = 1;
+    public function __construct( $args ) { unset( $args ); }
+}
+function get_the_title( $p ) { return is_object( $p ) && isset( $p->post_title ) ? $p->post_title : ''; }
+function get_permalink( $p ) { return 'https://example.com/journal/' . ( is_object( $p ) ? $p->ID : (int) $p ) . '/'; }
+function get_edit_post_link( $id, $ctx = '' ) { unset( $ctx ); return 'https://example.com/wp-admin/post.php?post=' . (int) $id . '&action=edit'; }
+function get_post_thumbnail_id( $id ) { return 99 === (int) $id ? 701 : 0; }
+function wp_get_attachment_image_src( $att_id, $size = 'full' ) {
+    if ( 701 !== (int) $att_id ) { return false; }
+    return 'medium_large' === $size
+        ? array( 'https://example.com/img-768.jpg', 768, 432, true )
+        : array( 'https://example.com/img-1600.jpg', 1600, 900, false );
+}
+function wp_get_attachment_url( $att_id ) { return 701 === (int) $att_id ? 'https://example.com/img-1600.jpg' : ''; }
+function wp_get_attachment_metadata( $att_id ) { return 701 === (int) $att_id ? array( 'width' => 1600, 'height' => 900 ) : array(); }
+function get_post_time( $f = 'c', $gmt = false, $p = null ) { unset( $f, $gmt, $p ); return ''; }
+function get_post_modified_time( $f = 'c', $gmt = false, $p = null ) { unset( $f, $gmt, $p ); return ''; }
+
+$GLOBALS['posts'][99] = (object) array(
+    'ID'                => 99,
+    'post_type'         => 'journal',
+    'post_status'       => 'publish',
+    'post_title'        => 'Live Cannes Dispatch',
+    'post_date_gmt'     => '2026-10-24 14:00:00',
+    'post_modified_gmt' => '0000-00-00 00:00:00',
+);
+$GLOBALS['meta'][99]['_lunara_focal_x'] = 24;
+$GLOBALS['meta'][99]['_lunara_focal_y'] = 19;
+$GLOBALS['meta'][99]['_lunara_image_fit'] = 'contain';
+$GLOBALS['meta'][701]['_wp_attachment_image_alt'] = 'Festival screening room';
+$GLOBALS['meta'][701]['_lunara_image_crops'] = array(
+    '16:9' => array( 'url' => 'https://example.com/img-crop-16x9.jpg', 'width' => 1200, 'height' => 675 ),
+);
+// Override get_posts slightly via global switch for publish query check:
+$GLOBALS['posts'][42]->post_status = 'draft';
+$GLOBALS['meta'][42][Lunara_Journal_Publishing::META] = array( 'approved_by' => 7, 'revision' => Lunara_Journal_Desk_API::revision_for_post( 42 ), 'expires' => time() + 3600 );
+// Temporarily test private post_media_summary and iso_timestamp + status() behavior via reflection & publish list:
+$iso_ref = new ReflectionMethod( 'Lunara_Journal_Publishing', 'iso_timestamp' );
+$iso_ref->setAccessible( true );
+check( '2026-10-24T14:00:00+00:00' === $iso_ref->invoke( null, $GLOBALS['posts'][99], 'date' ), 'space-separated GMT post_date_gmt must normalize to UTC ISO-8601' );
+check( '' === $iso_ref->invoke( null, $GLOBALS['posts'][99], 'modified' ), 'zero date 0000-00-00 must resolve to empty string' );
+
+$media_ref = new ReflectionMethod( 'Lunara_Journal_Publishing', 'post_media_summary' );
+$media_ref->setAccessible( true );
+$media99 = $media_ref->invoke( null, 99 );
+check( 701 === $media99['featured_media'] && 'https://example.com/img-768.jpg' === $media99['thumbnail'] && 1600 === $media99['image_width'] && 900 === $media99['image_height'], 'publishing media summary must expose thumbnail and full dimensions' );
+check( 24 === $media99['framing']['focal_x'] && 19 === $media99['framing']['focal_y'] && 'contain' === $media99['framing']['fit'], 'publishing media summary must preserve custom framing' );
+check( isset( $media99['crops']['16:9']['url'] ), 'publishing media summary must include attachment crops' );
+
+$status = Lunara_Journal_Publishing::status();
+check( isset( $status['reserve'][0]['featured_media'] ) && isset( $status['reserve'][0]['framing'] ), 'status reserve items must include media and framing metadata' );
+
 echo $GLOBALS['checks']." publishing behavior checks passed\n";

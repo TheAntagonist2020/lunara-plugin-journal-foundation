@@ -4,11 +4,12 @@
   const H = window.LunaraDeskState;
   const e = H.escapeHtml;
   const root = document.getElementById('journal-desk');
-  const state = { view:'wire', mediaOpen:false, media:null, mediaPage:1, mediaSearch:'', desk:null, settings:null, workspace:null, draft:null, base:null, revision:'', awaitingReadback:false, candidate:null, undo:null, feedback:'', busy:'', notice:null, search:'', page:1, formDirty:false, settingsEdit:null, removedSources:[], online:navigator.onLine, poll:null, pitches:null, pitchMode:null, pitchUnavailable:'', pitchCalls:{}, pitchAngles:{}, pitchAngleOpen:{}, pitchHistory:false, wire:null, wireSearch:'', wireSource:'', wireLoading:false, wireRefreshing:false, wireError:'', wireAngles:{}, wireAngleOpen:{}, publishing:null, publishingLoading:false, publishingError:'', scheduleAt:'', evergreen:false };
+  const state = { view:'wire', mediaOpen:false, media:null, mediaPage:1, mediaSearch:'', desk:null, settings:null, workspace:null, draft:null, base:null, revision:'', awaitingReadback:false, candidate:null, undo:null, feedback:'', busy:'', notice:null, search:'', page:1, formDirty:false, settingsEdit:null, removedSources:[], online:navigator.onLine, poll:null, pitches:null, pitchMode:null, pitchUnavailable:'', pitchCalls:{}, pitchAngles:{}, pitchAngleOpen:{}, pitchHistory:false, wire:null, wireSearch:'', wireSource:'', wireLoading:false, wireRefreshing:false, wireError:'', wireAngles:{}, wireAngleOpen:{}, publishing:null, publishingLoading:false, publishingError:'', scheduleAt:'', evergreen:false, framingAspect:'16:9', framingSlot:'journal_hero', framingTargetWidth:0 };
   let selectedRange = null;
   let deskRequest = 0;
   let wireRequest = 0;
   let publishingRequest = 0;
+  let framingDragActive = false;
   const icons = {
     wire:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h5v5H7zM15 8h2M15 12h2M7 16h10"/>',
     publishing:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 11h18M8 15h2M14 15h2"/>',
@@ -26,10 +27,30 @@
   function clone(value) { return JSON.parse(JSON.stringify(value)); }
   function dirty() { return Boolean(state.draft && H.isDirty(state.base, state.draft)); }
   function disabled() { return state.busy ? ' disabled' : ''; }
+  function parseDate(value) {
+    if (!value && value !== 0) return null;
+    if (value instanceof Date) return Number.isFinite(value.getTime()) ? value : null;
+    let raw = String(value).trim();
+    if (!raw || /^0000/.test(raw)) return null;
+    raw = raw.replace(/\s+at\s+/i, ' ').replace(/(\d{1,2}:\d{2}(?::\d{2})?)\s*(AM|PM)\b/i, (_, time, mer) => {
+      const parts = time.split(':');
+      let h = Number(parts[0]);
+      if (mer.toUpperCase() === 'PM' && h < 12) h += 12;
+      if (mer.toUpperCase() === 'AM' && h === 12) h = 0;
+      return String(h).padStart(2, '0') + ':' + parts[1] + ':' + (parts[2] || '00');
+    });
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      raw += 'T12:00:00Z';
+    } else if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?$/.test(raw)) {
+      raw = raw.replace(' ', 'T') + 'Z';
+    }
+    raw = raw.replace(/([+-]\d\d)(\d\d)$/, '$1:$2');
+    const parsed = new Date(raw);
+    return Number.isFinite(parsed.getTime()) ? parsed : null;
+  }
   function date(value) {
-    if (!value || /^0000/.test(value)) return '';
-    const parsed = new Date(/Z$|[+-]\d\d:\d\d$/.test(value) ? value : value.replace(' ', 'T') + 'Z');
-    return isNaN(parsed.getTime()) ? '' : parsed.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+    const parsed = parseDate(value);
+    return parsed ? parsed.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : '';
   }
   function link(url, label, className) { const safe=H.safeUrl(url);return safe?'<a class="'+e(className||'')+'" href="'+e(safe)+'" target="_blank" rel="noopener noreferrer">'+e(label)+'</a>':''; }
   function safeHtml(html) {
@@ -69,7 +90,7 @@
   async function navigate(view){
     if(state.busy||!leaveAllowed())return;
     ++wireRequest;++publishingRequest;state.wireLoading=false;state.wireRefreshing=false;state.publishingLoading=false;
-    state.mediaOpen=false;state.media=null;state.view=view;state.workspace=null;state.draft=null;state.candidate=null;state.undo=null;state.feedback='';state.formDirty=false;state.settingsEdit=null;state.removedSources=[];state.notice=null;state.pitchCalls={};state.pitchAngles={};state.pitchAngleOpen={};state.wireAngles={};state.wireAngleOpen={};state.scheduleAt='';state.evergreen=false;
+    state.mediaOpen=false;state.media=null;state.view=view;state.workspace=null;state.draft=null;state.candidate=null;state.undo=null;state.feedback='';state.formDirty=false;state.settingsEdit=null;state.removedSources=[];state.notice=null;state.pitchCalls={};state.pitchAngles={};state.pitchAngleOpen={};state.wireAngles={};state.wireAngleOpen={};state.scheduleAt='';state.evergreen=false;state.framingAspect='16:9';state.framingSlot='journal_hero';state.framingTargetWidth=0;framingDragActive=false;
     render();window.scrollTo(0,0);
     if(view==='wire')await loadWire();else if(view==='publishing')await loadPublishing();else if(view==='queue')await loadDesk();else if(view==='pitches')await loadPitches();else await loadSettings();
   }
@@ -135,7 +156,7 @@
   async function openDraft(id){
     if(state.busy||!leaveAllowed())return;
     state.busy='open';state.notice=null;render();
-    try{const data=await api('journal/app/drafts/'+id);++wireRequest;++publishingRequest;state.wireLoading=false;state.wireRefreshing=false;state.publishingLoading=false;state.mediaOpen=false;state.media=null;state.workspace=data;state.revision=data.revision;state.awaitingReadback=false;state.base=H.fromWorkspace(data.workspace);state.draft=clone(state.base);state.view='review';state.candidate=null;state.undo=null;state.feedback='';state.formDirty=false;state.scheduleAt='';state.evergreen=false;state.wireAngles={};state.wireAngleOpen={};window.scrollTo(0,0);}
+    try{const data=await api('journal/app/drafts/'+id);++wireRequest;++publishingRequest;state.wireLoading=false;state.wireRefreshing=false;state.publishingLoading=false;state.mediaOpen=false;state.media=null;state.workspace=data;state.revision=data.revision;state.awaitingReadback=false;state.base=H.fromWorkspace(data.workspace);state.draft=clone(state.base);state.view='review';state.candidate=null;state.undo=null;state.feedback='';state.formDirty=false;state.scheduleAt='';state.evergreen=false;state.wireAngles={};state.wireAngleOpen={};state.framingAspect='16:9';state.framingSlot='journal_hero';state.framingTargetWidth=0;framingDragActive=false;window.scrollTo(0,0);}
     catch(error){handleError(error);}finally{state.busy='';render();}
   }
   async function loadMedia(page){
@@ -144,8 +165,99 @@
     catch(error){handleError(error);}finally{state.busy='';render();}
   }
   function chooseImage(image){
-    state.draft=H.chooseImage(state.draft,image);state.mediaOpen=false;state.candidate=null;state.undo=null;
-    notify('Image selected. Check its credit and description, then save the draft.');render();
+    state.draft=H.chooseImage(state.draft,image);state.mediaOpen=false;state.candidate=null;state.undo=null;state.framingTargetWidth=0;
+    notify('Image selected. Adjust framing, check its credit and description, then save the draft.');render();
+  }
+  function currentFraming(){
+    return H.effectiveSlotFraming(state.draft,state.framingSlot||'journal_hero');
+  }
+  function framingSavedCrop(draft,aspect,slot){
+    const eff=H.effectiveSlotFraming(draft,slot);
+    if(eff.crop_url&&Number(eff.crop_width)>0&&Number(eff.crop_height)>0){
+      return {url:eff.crop_url,width:Number(eff.crop_width),height:Number(eff.crop_height)};
+    }
+    const crops=(draft&&draft.framing&&draft.framing.crops)||{};
+    return crops[aspect]||crops[slot]||null;
+  }
+  function framingStatusLine(){
+    if(!state.draft||!state.draft.imageUrl)return '';
+    const eff=currentFraming();
+    const srcW=Number(state.draft.imageWidth)||0,srcH=Number(state.draft.imageHeight)||0;
+    const saved=framingSavedCrop(state.draft,state.framingAspect||'16:9',state.framingSlot||'journal_hero');
+    const parts=['Focal '+eff.focal_x+'% × '+eff.focal_y+'%','Zoom '+eff.zoom+'%',eff.fit==='contain'?'Full Frame':'Full Bleed'];
+    if(srcW>0&&srcH>0)parts.push('Source '+srcW+' × '+srcH);
+    if(saved&&saved.width>0&&saved.height>0)parts.push('Saved '+(state.framingAspect||'16:9')+' crop: '+saved.width+' × '+saved.height);
+    return parts.join(' · ');
+  }
+  function syncFramingDom(){
+    const thumbs=root.querySelectorAll('[data-framed-thumb="1"]');
+    thumbs.forEach(img=>{
+      const fx=Number(img.dataset.focalX!==undefined?img.dataset.focalX:50);
+      const fy=Number(img.dataset.focalY!==undefined?img.dataset.focalY:30);
+      const fit=img.dataset.imageFit==='contain'?'contain':'cover';
+      const zoom=Number(img.dataset.imageZoom!==undefined?img.dataset.imageZoom:100);
+      img.style.objectPosition=fx+'% '+fy+'%';
+      img.style.objectFit=fit;
+      if(fit==='cover'&&zoom>100){
+        img.style.transformOrigin=fx+'% '+fy+'%';
+        img.style.transform='scale('+(zoom/100).toFixed(2)+')';
+      }else{
+        img.style.transformOrigin='';
+        img.style.transform='';
+      }
+    });
+    if(!state.draft||!state.draft.imageUrl)return;
+    const eff=currentFraming();
+    const crosshair=root.querySelector('[data-framing-crosshair]');
+    if(crosshair){crosshair.style.left=eff.focal_x+'%';crosshair.style.top=eff.focal_y+'%';}
+    const previewImg=root.querySelector('[data-framing-preview-img]');
+    if(previewImg){
+      const fit=eff.fit==='contain'?'contain':'cover';
+      previewImg.style.objectPosition=eff.focal_x+'% '+eff.focal_y+'%';
+      previewImg.style.objectFit=fit;
+      if(fit==='cover'&&eff.zoom>100){
+        previewImg.style.transformOrigin=eff.focal_x+'% '+eff.focal_y+'%';
+        previewImg.style.transform='scale('+(eff.zoom/100).toFixed(2)+')';
+      }else{
+        previewImg.style.transformOrigin='';
+        previewImg.style.transform='';
+      }
+    }
+    const zoomLabel=root.querySelector('[data-framing-zoom-label]');
+    if(zoomLabel)zoomLabel.textContent=eff.zoom+'%';
+    const zoomInput=root.querySelector('[data-framing-zoom]');
+    if(zoomInput&&Number(zoomInput.value)!==eff.zoom)zoomInput.value=String(eff.zoom);
+    const status=root.querySelector('[data-framing-status]');
+    if(status)status.textContent=framingStatusLine();
+  }
+  async function applyCrop(){
+    if(state.busy||!state.online||!state.draft||!Number(state.draft.imageId))return;
+    const slot=state.framingSlot||'journal_hero';
+    const aspect=state.framingAspect||'16:9';
+    const eff=currentFraming();
+    const body={aspect,slot,focal_x:eff.focal_x,focal_y:eff.focal_y,zoom:eff.zoom,fit:eff.fit};
+    if(Number(state.framingTargetWidth)>0){
+      const srcW=Number(state.draft.imageWidth)||0;
+      body.target_width=srcW>0?Math.min(srcW,Number(state.framingTargetWidth)):Number(state.framingTargetWidth);
+    }
+    const sameSavedImage=state.base&&Number(state.draft.imageId)===Number(state.base.imageId)&&state.workspace&&state.workspace.workspace&&Number(state.workspace.workspace.id)>0;
+    if(sameSavedImage){
+      body.post_id=Number(state.workspace.workspace.id);
+      body.expected_revision=state.revision;
+    }
+    state.busy='crop';render();
+    try{
+      const result=await api('journal/app/media/'+Number(state.draft.imageId)+'/crop',body);
+      state.draft=H.applyCropResult(state.draft,result,slot);
+      if(sameSavedImage&&result&&result.revision){
+        state.revision=result.revision;
+        state.base=H.applyCropResult(state.base,result,slot);
+      }
+      const w=result&&result.crop&&Number(result.crop.width);
+      const h=result&&result.crop&&Number(result.crop.height);
+      const dims=w>0&&h>0?' ('+w+' × '+h+')':'';
+      notify('Cropped '+aspect+dims+'.'+(sameSavedImage?'':' Save draft to keep this image with the story.'));
+    }catch(error){handleError(error);}finally{state.busy='';render();}
   }
   async function uploadImage(file){
     if(!file||state.busy)return;
@@ -209,7 +321,7 @@
   function siteTimezone(){return state.publishing&&state.publishing.timezone||config.timezone||state.settings&&state.settings.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';}
   function deviceTimezone(){return Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';}
   function zonedDate(value,timezone){
-    if(!value)return '';const parsed=new Date(value);if(!Number.isFinite(parsed.getTime()))return '';
+    const parsed=parseDate(value);if(!parsed)return '';
     try{return parsed.toLocaleString(undefined,{timeZone:timezone,month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});}catch(_){return date(value);}
   }
   async function reserveDraft(){
@@ -353,12 +465,25 @@
     if(!data.stories.length)return html+'<div class="empty"><h2>'+(state.wireSearch||state.wireSource?'No stories match':'No stories waiting')+'</h2><p class="muted">'+(state.wireSearch||state.wireSource?'Try another search or choose all sources.':'Refresh sources to collect the latest film news. Refreshing does not write or publish articles.')+'</p></div>';
     html+='<div class="wire-list">'+data.stories.map(story=>{
       const id=String(story.id),image=H.safeUrl(story.image_url),when=date(story.published_at);
+      const imgW=Number(story.image_width)||0,imgH=Number(story.image_height)||0;
+      const dimsAttr=imgW>0&&imgH>0?' width="'+imgW+'" height="'+imgH+'"':'';
+      const dimsMeta=imgW>0&&imgH>0?'<span class="wire-meta-dims">'+imgW+' × '+imgH+'</span>':'';
       const pending=story.status==='pending'&&!story.covered;
       const status=story.covered?(story.coverage_status==='publish'?'Covered':story.coverage_status==='future'?'Scheduled':'Draft already exists'):PITCH_STATUS[story.status]||story.status||'Status unavailable';
       const source=link(story.url,'Read source','small');
-      return '<article class="wire-story'+(story.covered?' covered':'')+'">'+(image?'<div class="wire-image-wrap"><img class="wire-image" loading="lazy" src="'+e(image)+'" alt="" referrerpolicy="no-referrer"></div>':'<div class="wire-image-missing" aria-hidden="true">'+icon('wire')+'</div>')+'<div class="wire-body"><div class="wire-meta"><strong>'+e(story.source||'Source unavailable')+'</strong><span>'+(when?'<time datetime="'+e(story.published_at)+'">'+e(when)+'</time>':'Date unavailable')+'</span>'+(!pending?'<span class="badge '+(story.covered?'good':'')+'">'+e(status)+'</span>':'')+'</div><h2 class="wire-title">'+e(story.title||'Untitled source story')+'</h2>'+(story.summary?'<p class="wire-description">'+e(story.summary)+'</p>':'')+'<div class="wire-source-links">'+source+(story.coverage_url?link(story.coverage_url,story.coverage_status==='publish'?'Read LUNARA FILM coverage':'Open existing article','small'):'')+'</div>'+(pending?(state.wireAngleOpen[id]?'<div class="wire-angle"><label class="label" for="wire-angle-'+e(id)+'">Your angle for the writer</label><textarea id="wire-angle-'+e(id)+'" data-wire-angle-text="'+e(id)+'" maxlength="600" placeholder="What should this story lead with?"'+disabled()+'>'+e(state.wireAngles[id]||'')+'</textarea></div>':'')+'<div class="actions wire-actions"><button class="btn primary" data-wire-story="'+e(id)+'" data-call="write"'+(state.busy||state.wireLoading||!state.online?' disabled':'')+'>Write it</button><button class="btn quiet" data-wire-story="'+e(id)+'" data-call="pass"'+(state.busy||state.wireLoading||!state.online?' disabled':'')+'>Pass</button><button class="link-btn small" data-wire-angle="'+e(id)+'" aria-expanded="'+!!state.wireAngleOpen[id]+'"'+disabled()+'>'+(state.wireAngleOpen[id]?'Hide angle':state.wireAngles[id]?'Edit angle':'Add your angle')+'</button></div>':'')+'</div></article>';
+      return '<article class="wire-story'+(story.covered?' covered':'')+'">'+(image?'<div class="wire-image-wrap"><img class="wire-image"'+dimsAttr+' loading="lazy" src="'+e(image)+'" alt="" referrerpolicy="no-referrer"></div>':'<div class="wire-image-missing" aria-hidden="true">'+icon('wire')+'</div>')+'<div class="wire-body"><div class="wire-meta"><strong>'+e(story.source||'Source unavailable')+'</strong><span>'+(when?'<time datetime="'+e(story.published_at)+'">'+e(when)+'</time>':'Date unavailable')+'</span>'+dimsMeta+(!pending?'<span class="badge '+(story.covered?'good':'')+'">'+e(status)+'</span>':'')+'</div><h2 class="wire-title">'+e(story.title||'Untitled source story')+'</h2>'+(story.summary?'<p class="wire-description">'+e(story.summary)+'</p>':'')+'<div class="wire-source-links">'+source+(story.coverage_url?link(story.coverage_url,story.coverage_status==='publish'?'Read LUNARA FILM coverage':'Open existing article','small'):'')+'</div>'+(pending?(state.wireAngleOpen[id]?'<div class="wire-angle"><label class="label" for="wire-angle-'+e(id)+'">Your angle for the writer</label><textarea id="wire-angle-'+e(id)+'" data-wire-angle-text="'+e(id)+'" maxlength="600" placeholder="What should this story lead with?"'+disabled()+'>'+e(state.wireAngles[id]||'')+'</textarea></div>':'')+'<div class="actions wire-actions"><button class="btn primary" data-wire-story="'+e(id)+'" data-call="write"'+(state.busy||state.wireLoading||!state.online?' disabled':'')+'>Write it</button><button class="btn quiet" data-wire-story="'+e(id)+'" data-call="pass"'+(state.busy||state.wireLoading||!state.online?' disabled':'')+'>Pass</button><button class="link-btn small" data-wire-angle="'+e(id)+'" aria-expanded="'+!!state.wireAngleOpen[id]+'"'+disabled()+'>'+(state.wireAngleOpen[id]?'Hide angle':state.wireAngles[id]?'Edit angle':'Add your angle')+'</button></div>':'')+'</div></article>';
     }).join('')+'</div>';
     return html;
+  }
+  function publishingThumbHtml(item){
+    const thumb=H.safeUrl((item&&(item.thumbnail||item.image_url))||'');
+    if(!thumb)return '';
+    const f=(item&&item.framing)||{};
+    const fx=Number.isFinite(Number(f.focal_x))?Number(f.focal_x):50;
+    const fy=Number.isFinite(Number(f.focal_y))?Number(f.focal_y):30;
+    const fit=(f.fit==='contain'||f.fit==='full')?'contain':'cover';
+    const zoom=Number.isFinite(Number(f.zoom))?Number(f.zoom):100;
+    return '<div class="publishing-thumb-wrap"><img class="publishing-thumb" data-framed-thumb="1" data-focal-x="'+fx+'" data-focal-y="'+fy+'" data-image-fit="'+e(fit)+'" data-image-zoom="'+zoom+'" loading="lazy" src="'+e(thumb)+'" alt="" referrerpolicy="no-referrer"></div>';
   }
   function publishingView(){
     let html='<div class="page-heading"><div><h1>Publishing</h1><p class="muted">A steady Journal, with three daily slots and room to write ahead.</p></div><div class="actions"><button class="btn primary" data-action="new-story"'+disabled()+'>New story</button><button class="btn quiet" data-action="refresh-publishing"'+(state.busy||state.publishingLoading?' disabled':'')+'>'+icon('refresh',state.publishingLoading)+'Refresh</button></div></div>';
@@ -373,7 +498,7 @@
     const publication=data.publication||{};if(!publication.enabled||!publication.can_publish)html+='<div class="status-strip"><strong>'+(publication.enabled?'Publishing permission is unavailable':'Automatic publishing is disabled')+'</strong><span>Review the Journal settings before approving delivery.</span>'+link(config.settingsUrl,'Open settings','small')+'</div>';
     if(data.cron&&data.cron.disabled)html+='<p class="publishing-warning" role="status">WordPress’s page-visit scheduler is disabled. Timed delivery needs the server’s scheduled trigger; a saved time alone does not confirm it will run.</p>';
     if(data.last_delivery&&data.last_delivery.published===false)html+='<div class="notice error" role="alert"><div><strong>The last delivery did not publish</strong><p>'+e(data.last_delivery.message||'Open the article to review its delivery checks.')+'</p><p class="help">'+e(zonedDate(data.last_delivery.at,timezone))+'</p></div>'+(Number(data.last_delivery.id)>0?'<button class="btn quiet" data-draft="'+Number(data.last_delivery.id)+'"'+disabled()+'>Review article</button>':'')+'</div>';
-    if(data.last_published)html+='<p class="last-published">Last published: '+link(data.last_published.url,data.last_published.title||'View article')+' <span class="muted">'+e(zonedDate(data.last_published.date,timezone))+'</span></p>';
+    if(data.last_published)html+='<p class="last-published">Last published: '+link(data.last_published.url,data.last_published.title||'View article')+' <span class="muted">'+e(zonedDate(data.last_published.published_at||data.last_published.date,timezone))+'</span></p>';
     const attention=Array.isArray(data.attention)?data.attention:[];
     if(attention.length)html+='<section class="publishing-section"><div class="section-heading"><h2>Needs your attention</h2><span class="small muted">'+attention.length+' article'+(attention.length===1?'':'s')+'</span></div><p class="help">These articles are held from automatic delivery until you review and approve them again.</p><ul class="publishing-list">'+attention.map(item=>'<li><div><h3>'+e(item.title||'Untitled article')+'</h3><p class="delivery-reason">'+e(item.message||'Delivery approval needs to be reviewed.')+'</p>'+(item.expires_at?'<p class="small muted">Approval expiry: '+e(zonedDate(item.expires_at,timezone))+'</p>':'')+'</div>'+(Number(item.id)>0?'<button class="btn quiet" data-draft="'+Number(item.id)+'"'+disabled()+'>Review article</button>':'')+'</li>').join('')+'</ul></section>';
     html+='<section class="publishing-section"><div class="section-heading"><h2>Scheduled</h2><span class="small muted">'+data.scheduled.length+' waiting</span></div><p class="help">Each article is checked again at delivery. Scheduled times use '+e(timezone)+'.</p>';
@@ -381,7 +506,7 @@
     html+='</section><section class="publishing-section"><div class="section-heading"><h2>Approved reserve</h2><button class="link-btn small" data-view="queue"'+disabled()+'>Open draft queue</button></div><p class="help">These articles can fill the daily target automatically. Approve saved, checked drafts here only when they are ready to go live.</p>';
     html+=data.reserve.length?'<ul class="publishing-list">'+data.reserve.map(item=>'<li><div><h3>'+e(item.title||'Untitled article')+'</h3><p class="small muted">Approved'+(item.expires_at?' · Expires '+e(zonedDate(item.expires_at,timezone)):'')+'</p></div><button class="btn quiet" data-draft="'+Number(item.id)+'"'+disabled()+'>Review & schedule</button></li>').join('')+'</ul>':'<p class="section-empty">Your reserve is empty. Review a draft and approve it for the daily reserve to write ahead.</p>';
     const recent=Array.isArray(data.recent_published)?data.recent_published:[];
-    if(recent.length)html+='</section><section class="publishing-section"><div class="section-heading"><h2>Recently published</h2><span class="small muted">'+recent.length+' live</span></div><p class="help">Open a live story to check it or update breaking details in WordPress.</p><ul class="publishing-list">'+recent.map(item=>'<li><div><h3>'+e(item.title||'Untitled article')+'</h3><p class="small muted">'+e(zonedDate(item.date,timezone))+'</p></div><div class="actions">'+link(item.url,'View','small')+(item.edit_url?link(item.edit_url,'Update','small'):'')+'</div></li>').join('')+'</ul>';
+    if(recent.length)html+='</section><section class="publishing-section"><div class="section-heading"><h2>Recently published</h2><span class="small muted">'+recent.length+' live</span></div><p class="help">Open a live story to check it or update breaking details in WordPress.</p><ul class="publishing-list">'+recent.map(item=>'<li class="publishing-item"><div class="publishing-item-main">'+publishingThumbHtml(item)+'<div><h3>'+e(item.title||'Untitled article')+'</h3><p class="small muted">'+e(zonedDate(item.published_at||item.date,timezone))+'</p></div></div><div class="actions">'+link(item.url,'View','small')+(item.edit_url?link(item.edit_url,'Update','small'):'')+'</div></li>').join('')+'</ul>';
     return html+'</section>';
   }
   function queueView(){
@@ -401,6 +526,48 @@
   function validationHtml(){
     const v=state.workspace.validation||{};return '<h3>Publishing checks</h3><span class="badge '+(v.valid?'good':'attention')+'">'+(v.valid?'Checks passed':'Needs attention')+'</span><p class="help">These check required fields and formatting. Your review decides whether the story is ready.</p>'+(v.errors&&v.errors.length?'<ul class="check-list errors">'+v.errors.map(x=>'<li>'+e(x)+'</li>').join('')+'</ul>':'')+(v.warnings&&v.warnings.length?'<ul class="check-list">'+v.warnings.map(x=>'<li>'+e(x)+'</li>').join('')+'</ul>':'');
   }
+  function framingStudioHtml(draft,image){
+    if(!image)return '<p class="small muted">No featured image is attached.</p>';
+    const aspect=state.framingAspect||'16:9',slot=state.framingSlot||'journal_hero';
+    const eff=currentFraming();
+    const ratioClass='is-ratio-'+aspect.replace(':','-');
+    const srcW=Number(draft.imageWidth)||0;
+    const targetW=Number(state.framingTargetWidth)||0;
+    const aspectButtons=[['16:9','journal_hero','16:9 Cover'],['4:3','card','4:3 Journal Card'],['3:4','mobile_portrait','3:4 Mobile Portrait']].map(([a,s,label])=>'<button type="button" class="btn quiet'+(aspect===a?' chosen':'')+'" data-framing-aspect="'+a+'" data-framing-slot="'+s+'" aria-pressed="'+(aspect===a)+'"'+disabled()+'>'+label+'</button>').join('');
+    const sizeButtons=[[0,'Source Max'],[1600,'1600px'],[1200,'1200px'],[800,'800px']].map(([w,label])=>{
+      const tooWide=w>0&&srcW>0&&w>srcW;
+      const selected=targetW===w||(w===0&&targetW===0);
+      return '<button type="button" class="btn quiet'+(selected?' chosen':'')+'" data-framing-target-width="'+w+'" aria-pressed="'+selected+'"'+(tooWide||state.busy?' disabled':'')+'>'+label+'</button>';
+    }).join('');
+    return '<div class="framing-studio" data-framing-studio>'
+      +'<p class="help">Tap or drag on the subject to frame desktop and mobile crops.</p>'
+      +'<div class="framing-aspects" role="group" aria-label="Aspect ratio slots">'+aspectButtons+'</div>'
+      +'<div class="framing-stage" data-framing-stage tabindex="0" role="application" aria-label="Drag or use arrow keys to position the image focal point">'
+      +'<img class="article-image framing-stage__img" data-framing-stage-img src="'+e(image)+'" alt="'+e(draft.imageAlt||'')+'" draggable="false" referrerpolicy="no-referrer">'
+      +'<div class="framing-grid-lines" aria-hidden="true"><span></span><span></span><span></span><span></span></div>'
+      +'<span class="framing-crosshair" data-framing-crosshair aria-hidden="true"></span>'
+      +'</div>'
+      +'<div class="framing-preview">'
+      +'<div class="framing-preview__box '+e(ratioClass)+'" data-framing-preview-box><img class="framing-preview__img" data-framing-preview-img src="'+e(image)+'" alt="" referrerpolicy="no-referrer"></div>'
+      +'<p class="help framing-status" data-framing-status>'+e(framingStatusLine())+'</p>'
+      +'</div>'
+      +'<div class="framing-zoom-row">'
+      +'<label class="label" for="framing-zoom">Zoom (<span data-framing-zoom-label>'+Number(eff.zoom)+'%</span>)</label>'
+      +'<div class="framing-zoom-controls">'
+      +'<button type="button" class="btn quiet framing-step-btn" data-framing-zoom-step="-5" aria-label="Zoom out 5%"'+disabled()+'>-</button>'
+      +'<input id="framing-zoom" type="range" data-framing-zoom min="100" max="160" step="1" value="'+Number(eff.zoom)+'"'+disabled()+'>'
+      +'<button type="button" class="btn quiet framing-step-btn" data-framing-zoom-step="5" aria-label="Zoom in 5%"'+disabled()+'>+</button>'
+      +'</div></div>'
+      +'<div class="framing-size-group"><span class="label">Crop width (no upscale)</span><div class="actions framing-size-options">'+sizeButtons+'</div></div>'
+      +'<div class="framing-fit-group"><span class="label">Framing mode</span><div class="actions">'
+      +'<button type="button" class="btn quiet'+(eff.fit==='cover'?' chosen':'')+'" data-framing-fit="cover" aria-pressed="'+(eff.fit==='cover')+'"'+disabled()+'>Full Bleed</button>'
+      +'<button type="button" class="btn quiet'+(eff.fit==='contain'?' chosen':'')+'" data-framing-fit="contain" aria-pressed="'+(eff.fit==='contain')+'"'+disabled()+'>Full Frame</button>'
+      +'</div></div>'
+      +'<div class="actions framing-actions">'
+      +'<button type="button" id="apply-crop-button" class="btn primary" data-action="apply-crop"'+(state.busy||!state.online||!Number(draft.imageId)?' disabled':'')+'>'+(state.busy==='crop'?icon('refresh',true)+'Cropping…':'Apply Crop')+'</button>'
+      +'<button type="button" id="reset-framing-button" class="btn quiet" data-action="reset-framing"'+disabled()+'>Reset</button>'
+      +'</div></div>';
+  }
   function reviewView(){
     const w=state.workspace.workspace;const draft=state.draft;const acf=w.acf||{};
     const sources=Array.isArray(acf.journal_source_items)?acf.journal_source_items:[];
@@ -413,7 +580,7 @@
     html+='<div class="rewrite-panel"><p class="eyebrow">VOICE & REVISION</p><h2>Find the right words</h2><label for="feedback" class="small muted">What should change in this draft?</label><textarea id="feedback" placeholder="E.g. Open with the casting news. Cut the financing jargon and the exaggerated headline."'+disabled()+'>'+e(state.feedback)+'</textarea><div class="actions"><button class="btn" data-action="revise"'+disabled()+'>'+ (state.busy==='revise'?icon('refresh',true)+'Revising…':icon('voice')+'Propose a revision')+'</button><button class="link-btn small" id="remember-feedback" data-action="remember"'+(!state.feedback.trim()||state.busy?' disabled':'')+'>Keep feedback as a standing instruction</button></div><p class="help">A revision is a proposal. It is saved only when you apply it and save the draft.</p></div></div>';
     if(state.candidate){const c=state.candidate.candidate;html+='<section class="candidate" id="candidate"><div class="candidate-head"><h2>Proposed revision</h2><span class="badge">Not saved</span></div><details><summary>Compare with the current draft</summary><h3>'+e(state.candidate.input.title)+'</h3><div class="reading-copy">'+safeHtml(state.candidate.input.content)+'</div></details><h3>'+e(c.title)+'</h3><div class="reading-copy">'+safeHtml(c.content)+'</div><p class="help">Summary: '+e(c.excerpt)+'</p>'+(state.candidate.notes?'<p class="help">'+e(Array.isArray(state.candidate.notes)?state.candidate.notes.join(' '):state.candidate.notes)+'</p>':'')+'<div class="actions"><button class="btn primary" data-action="apply-candidate">Use this revision</button><button class="btn quiet" data-action="discard-candidate">Keep current draft</button></div></section>';}
     if(state.undo)html+='<p class="help"><button class="link-btn" data-action="undo">Undo applied revision</button></p>';
-    html+='</div><aside class="review-aside"><div class="card">'+validationHtml()+'</div><div class="card"><h3>Voice review</h3><p class="help">Prompts for your judgment; these are not an approval score.</p>'+(flags.length?'<ul class="check-list">'+flags.map(x=>'<li>'+e(x)+'</li>').join('')+'</ul>':'<p class="small muted">Read for a specific angle, natural voice, and claims the sources support.</p>')+'</div><div class="card"><h3>Sources</h3>'+(sources.length?'<ul class="source-list">'+sources.map(source=>'<li>'+link(source.source_url||source.url,source.source_headline||source.source_title||source.title||source.source_publication||source.source_name||source.name||'Open source')+'<p>'+e(source.source_publication||source.source_name||source.name||'')+'</p>'+(source.source_excerpt?'<details><summary>Stored excerpt</summary><p>'+e(source.source_excerpt)+'</p></details>':'')+'</li>').join('')+'</ul>':'<p class="small muted">No source links are attached.</p>')+'</div><div class="card"><h3>Featured image</h3>'+(image?'<img class="article-image" src="'+e(image)+'" alt="'+e(draft.imageAlt||'')+'" referrerpolicy="no-referrer">':'<p class="small muted">No featured image is attached.</p>')+'<button class="btn quiet" data-action="change-image" aria-expanded="'+state.mediaOpen+'"'+disabled()+'>Change image</button>'+(state.mediaOpen?imagePicker():'')+'<div class="field-group"><label class="label" for="image-credit">Image credit</label><input id="image-credit" data-field="imageCredit" value="'+e(draft.imageCredit)+'"'+disabled()+'></div><div class="field-group"><label class="label" for="image-alt">Alt text</label><textarea id="image-alt" data-field="imageAlt" maxlength="2000"'+disabled()+'>'+e(draft.imageAlt)+'</textarea><p class="help">Describe what is visible. Saving updates this image’s alt text in the media library, including other places using the same image.</p></div></div></aside></div>';
+    html+='</div><aside class="review-aside"><div class="card">'+validationHtml()+'</div><div class="card"><h3>Voice review</h3><p class="help">Prompts for your judgment; these are not an approval score.</p>'+(flags.length?'<ul class="check-list">'+flags.map(x=>'<li>'+e(x)+'</li>').join('')+'</ul>':'<p class="small muted">Read for a specific angle, natural voice, and claims the sources support.</p>')+'</div><div class="card"><h3>Sources</h3>'+(sources.length?'<ul class="source-list">'+sources.map(source=>'<li>'+link(source.source_url||source.url,source.source_headline||source.source_title||source.title||source.source_publication||source.source_name||source.name||'Open source')+'<p>'+e(source.source_publication||source.source_name||source.name||'')+'</p>'+(source.source_excerpt?'<details><summary>Stored excerpt</summary><p>'+e(source.source_excerpt)+'</p></details>':'')+'</li>').join('')+'</ul>':'<p class="small muted">No source links are attached.</p>')+'</div><div class="card"><h3>Featured image</h3>'+framingStudioHtml(draft,image)+'<button type="button" class="btn quiet" data-action="change-image" aria-expanded="'+state.mediaOpen+'"'+disabled()+'>Change image</button>'+(state.mediaOpen?imagePicker():'')+'<div class="field-group"><label class="label" for="image-credit">Image credit</label><input id="image-credit" data-field="imageCredit" value="'+e(draft.imageCredit)+'"'+disabled()+'></div><div class="field-group"><label class="label" for="image-alt">Alt text</label><textarea id="image-alt" data-field="imageAlt" maxlength="2000"'+disabled()+'>'+e(draft.imageAlt)+'</textarea><p class="help">Describe what is visible. Saving updates this image’s alt text in the media library, including other places using the same image.</p></div></div></aside></div>';
     html+='<section class="delivery-panel"><h2>Write ahead</h2><p class="help">Schedule this saved article, or approve it for automatic delivery when the daily Journal target needs a story. It is checked again before publication.</p><label class="check-label evergreen-choice"><input id="evergreen" type="checkbox"'+(state.evergreen?' checked':'')+disabled()+'>Evergreen: still useful beyond tomorrow</label><p class="help">Timely approvals expire after 24 hours. Evergreen approvals expire after 30 days.</p><div class="delivery-actions"><div><label class="label" for="schedule-at">Publish at · '+e(deviceTimezone())+' (your device time)</label><input id="schedule-at" type="datetime-local" value="'+e(state.scheduleAt)+'" aria-describedby="schedule-preview"'+disabled()+'><p id="schedule-preview" class="help">Choose when this saved article should go live.</p></div><button id="schedule-button" class="btn" data-action="schedule"'+(!H.canPublish(publishState())||!H.scheduleIso(state.scheduleAt)?' disabled':'')+'>Approve & schedule</button><button id="reserve-button" class="btn quiet" data-action="reserve"'+(!H.canPublish(publishState())?' disabled':'')+'>Approve for daily reserve</button></div></section>';
     html+='<div class="review-footer"><div><p id="save-message" class="save-state'+(dirty()?' warn':'')+'">'+e(saveMessage())+'</p>'+(!publishState().enabled?link(config.settingsUrl,'Open publishing settings','small'):'')+'</div><div class="actions"><button id="save-button" class="btn" data-action="save"'+(!dirty()||state.busy?' disabled':'')+'>Save draft</button><button id="publish-button" class="btn primary" data-action="publish"'+(!H.canPublish(publishState())?' disabled':'')+'>Approve & Publish</button><button class="btn quiet danger reject" data-action="reject"'+disabled()+'>Reject story</button></div></div>';
     return html;
@@ -467,15 +634,76 @@
     const active=state.view==='review'?'queue':state.view;
     const nav=[['wire','Stories'],['queue','Queue'],['publishing','Publishing'],['pitches','Pitches'],['dispatch','Dispatch'],['voice','Voice']].map(([key,label])=>'<button type="button" role="tab" aria-selected="'+(active===key)+'" data-view="'+key+'"'+disabled()+'>'+icon(key)+'<span>'+label+'</span></button>').join('');
     root.innerHTML='<div class="shell"><aside class="sidebar"><a class="brand" href="'+e(config.deskUrl)+'" aria-label="LUNARA FILM Journal Desk"><span class="brand-name">LUNARA</span><span class="brand-sub">FILM</span></a><nav class="nav" aria-label="Journal Desk" role="tablist">'+nav+'</nav><div class="sidebar-footer"><p>Journal Desk</p><p>'+e(config.name)+'</p>'+link(config.siteUrl,'Visit LUNARA FILM')+'</div></aside><div class="app-body"><header class="topbar"><span class="topbar-label">JOURNAL DESK</span><span class="private-label">'+icon('lock')+'Private workspace</span></header>'+(!state.online?'<div class="offline" role="status">You’re offline. Keep this window open to retain unsaved changes.</div>':'')+'<main id="main" class="main" aria-busy="'+!!state.busy+'">'+notice()+(state.view==='review'&&state.workspace?reviewView():state.view==='wire'?wireView():state.view==='publishing'?publishingView():state.view==='pitches'?pitchesView():state.view==='voice'?voiceView():state.view==='dispatch'?dispatchView():queueView())+'</main></div></div>';
+    syncFramingDom();
     updateActions();
   }
+  function updateFocalFromEvent(stage,clientX,clientY){
+    if(!state.draft||!stage)return;
+    const img=stage.querySelector('[data-framing-stage-img]');
+    const rect=(img&&img.getBoundingClientRect().width>0)?img.getBoundingClientRect():stage.getBoundingClientRect();
+    if(!rect||rect.width<=0||rect.height<=0)return;
+    const x=Math.max(0,Math.min(100,Math.round(((clientX-rect.left)/rect.width)*100)));
+    const y=Math.max(0,Math.min(100,Math.round(((clientY-rect.top)/rect.height)*100)));
+    state.draft=H.applyFramingUpdate(state.draft,{focal_x:x,focal_y:y},state.framingSlot||'journal_hero');
+    syncFramingDom();
+    updateActions();
+  }
+  root.addEventListener('pointerdown',event=>{
+    const stage=event.target.closest('[data-framing-stage]');
+    if(!stage||state.busy)return;
+    framingDragActive=true;
+    try{if(stage.setPointerCapture&&event.pointerId!==undefined)stage.setPointerCapture(event.pointerId);}catch(_){}
+    updateFocalFromEvent(stage,event.clientX,event.clientY);
+  });
+  root.addEventListener('pointermove',event=>{
+    if(!framingDragActive||state.busy)return;
+    const stage=root.querySelector('[data-framing-stage]');
+    if(stage)updateFocalFromEvent(stage,event.clientX,event.clientY);
+  });
+  root.addEventListener('pointerup',event=>{
+    if(!framingDragActive)return;
+    framingDragActive=false;
+    const stage=root.querySelector('[data-framing-stage]');
+    try{if(stage&&stage.releasePointerCapture&&event.pointerId!==undefined)stage.releasePointerCapture(event.pointerId);}catch(_){}
+    updateActions();
+  });
+  root.addEventListener('pointercancel',()=>{framingDragActive=false;});
+  root.addEventListener('keydown',event=>{
+    const stage=event.target.closest('[data-framing-stage]');
+    if(!stage||state.busy||!state.draft)return;
+    const step=event.shiftKey?5:2;
+    const eff=currentFraming();
+    let dx=0,dy=0;
+    if(event.key==='ArrowLeft')dx=-step;
+    else if(event.key==='ArrowRight')dx=step;
+    else if(event.key==='ArrowUp')dy=-step;
+    else if(event.key==='ArrowDown')dy=step;
+    else return;
+    event.preventDefault();
+    state.draft=H.applyFramingUpdate(state.draft,{focal_x:Math.max(0,Math.min(100,eff.focal_x+dx)),focal_y:Math.max(0,Math.min(100,eff.focal_y+dy))},state.framingSlot||'journal_hero');
+    syncFramingDom();
+    updateActions();
+  });
   root.addEventListener('click',async event=>{
+    const stage=event.target.closest('[data-framing-stage]');
+    if(stage&&!event.target.closest('button')&&!state.busy&&event.clientX!==undefined&&event.clientY!==undefined){
+      updateFocalFromEvent(stage,event.clientX,event.clientY);
+    }
     const button=event.target.closest('button');if(!button||button.disabled)return;
     if(button.dataset.view){await navigate(button.dataset.view);return;}
     if(button.dataset.wireStory){await decideStory(button.dataset.wireStory,button.dataset.call);return;}
     if(button.dataset.wireAngle){const id=button.dataset.wireAngle;state.wireAngleOpen[id]=!state.wireAngleOpen[id];render();const box=document.getElementById('wire-angle-'+id);if(box)box.focus();return;}
     if(button.dataset.image){const item=state.media&&state.media.images.find(image=>image.id===Number(button.dataset.image));if(item)chooseImage(item);return;}
     if(button.dataset.mediaPage){await loadMedia(Number(button.dataset.mediaPage));return;}
+    if(button.dataset.framingAspect){state.framingAspect=button.dataset.framingAspect;state.framingSlot=button.dataset.framingSlot||'journal_hero';render();return;}
+    if(button.dataset.framingZoomStep!==undefined&&state.draft){
+      const eff=currentFraming();
+      const nextZoom=Math.max(100,Math.min(160,eff.zoom+Number(button.dataset.framingZoomStep)));
+      state.draft=H.applyFramingUpdate(state.draft,{zoom:nextZoom},state.framingSlot||'journal_hero');
+      syncFramingDom();updateActions();return;
+    }
+    if(button.dataset.framingTargetWidth!==undefined){state.framingTargetWidth=Math.max(0,Number(button.dataset.framingTargetWidth)||0);render();return;}
+    if(button.dataset.framingFit&&state.draft){state.draft=H.applyFramingUpdate(state.draft,{fit:button.dataset.framingFit},state.framingSlot||'journal_hero');render();return;}
     if(button.dataset.pitchCall){const id=button.dataset.pitchCall;state.pitchCalls=H.togglePitchCall(state.pitchCalls,id,button.dataset.call);render();return;}
     if(button.dataset.pitchAngle){const id=button.dataset.pitchAngle;state.pitchAngleOpen[id]=!state.pitchAngleOpen[id];if(!state.pitchCalls[id])state.pitchCalls=H.togglePitchCall(state.pitchCalls,id,'write');render();const box=document.getElementById('angle-'+id);if(box)box.focus();return;}
     if(button.dataset.draft){await openDraft(Number(button.dataset.draft));return;}
@@ -492,6 +720,8 @@
       case 'change-image':state.mediaOpen=!state.mediaOpen;render();break;
       case 'close-media':state.mediaOpen=false;render();break;
       case 'media-library':await loadMedia(1);break;
+      case 'apply-crop':await applyCrop();break;
+      case 'reset-framing':if(state.draft){state.draft=H.applyFramingUpdate(state.draft,{focal_x:50,focal_y:30,zoom:100,fit:'cover'},state.framingSlot||'journal_hero');render();}break;
       case 'dismiss':state.notice=null;render();break;
       case 'refresh':await loadDesk();break;
       case 'new-story':await createDraft();break;
@@ -535,6 +765,10 @@
     if(el.id==='wire-search')state.wireSearch=el.value;
     if(el.dataset.wireAngleText){state.wireAngles[el.dataset.wireAngleText]=el.value;return;}
     if(el.id==='schedule-at'){state.scheduleAt=el.value;updateActions();}
+    if(el.dataset.framingZoom!==undefined&&state.draft){
+      state.draft=H.applyFramingUpdate(state.draft,{zoom:Number(el.value)},state.framingSlot||'journal_hero');
+      syncFramingDom();updateActions();return;
+    }
     if(el.dataset.field){state.draft[el.dataset.field]=el.value;updateActions();}
     if(el.id==='article-editor'){state.draft.content=safeHtml(el.innerHTML);updateActions();}
     if(el.dataset.pitchAngleText){state.pitchAngles[el.dataset.pitchAngleText]=el.value;return;}

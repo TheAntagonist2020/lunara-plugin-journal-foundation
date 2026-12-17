@@ -88,7 +88,8 @@ class Lunara_Dispatch_Feed_Fetcher {
                 $image_blocked = $this->is_image_blocked_source( $source, $url );
                 $source_allows_images = !$image_blocked;
                 $image_origin = '';
-                $image_url = $source_allows_images ? $this->extract_image_url($rss_item, $url, $image_origin) : '';
+                $image_dimensions = array( 'width' => 0, 'height' => 0 );
+                $image_url = $source_allows_images ? $this->extract_image_url($rss_item, $url, $image_origin, $image_dimensions) : '';
                 $image_credit = $source_allows_images ? $this->extract_image_credit($rss_item) : '';
                 $image_rights = $source_allows_images ? $this->extract_image_rights($rss_item) : array();
                 $published_at = $this->extract_source_published_at($rss_item);
@@ -111,6 +112,8 @@ class Lunara_Dispatch_Feed_Fetcher {
                     'published_at' => $published_at,
                     'source_author' => $source_author,
                     'image_url'    => $image_url,
+                    'image_width'  => $source_allows_images ? (int) ( $image_dimensions['width'] ?? 0 ) : 0,
+                    'image_height' => $source_allows_images ? (int) ( $image_dimensions['height'] ?? 0 ) : 0,
                     'image_credit' => $image_credit,
                     'image_origin' => $image_origin,
                     'image_license' => $image_rights['license'] ?? '',
@@ -240,8 +243,9 @@ class Lunara_Dispatch_Feed_Fetcher {
      * Layered image extraction: RSS-native media first, then the exact
      * article's Open Graph/Twitter image, then RSS thumbnail/body fallbacks.
      */
-    private function extract_image_url($item, $article_url, &$origin = '') {
+    private function extract_image_url($item, $article_url, &$origin = '', &$dimensions = null) {
         $origin = '';
+        $dimensions = array('width' => 0, 'height' => 0);
         // 1. <enclosure>
         $enclosures = $item->get_enclosures();
         if (!empty($enclosures[0])) {
@@ -257,30 +261,36 @@ class Lunara_Dispatch_Feed_Fetcher {
         if (!empty($media)) {
             $best_media_url   = '';
             $best_media_score = 0;
+            $best_media_w     = 0;
+            $best_media_h     = 0;
             foreach ($media as $tag) {
                 $a = isset($tag['attribs']['']) ? $tag['attribs'][''] : array();
                 if (!empty($a['url']) && (!isset($a['medium']) || strtolower($a['medium']) === 'image')) {
-                    $score = 1;
-                    if (!empty($a['width']) && !empty($a['height'])) {
-                        $score = ((int) $a['width']) * ((int) $a['height']);
-                    }
+                    $w = !empty($a['width']) ? max(0, (int) $a['width']) : 0;
+                    $h = !empty($a['height']) ? max(0, (int) $a['height']) : 0;
+                    $score = ($w > 0 && $h > 0) ? ($w * $h) : 1;
                     if ($score > $best_media_score) {
                         $best_media_score = $score;
                         $best_media_url   = (string) $a['url'];
+                        $best_media_w     = $w;
+                        $best_media_h     = $h;
                     }
                 }
             }
             if (!empty($best_media_url)) {
                 $origin = 'media_content';
+                $dimensions = array('width' => $best_media_w, 'height' => $best_media_h);
                 return $this->normalize_image_url($best_media_url);
             }
         }
 
         // 3. Scrape the article page for richer candidates.
         $scrape_origin = '';
-        $scraped = $this->scrape_article_image($article_url, $scrape_origin);
+        $scrape_dims = array('width' => 0, 'height' => 0);
+        $scraped = $this->scrape_article_image($article_url, $scrape_origin, $scrape_dims);
         if (!empty($scraped) && $this->is_source_story_image($scraped, $scrape_origin)) {
             $origin = $scrape_origin;
+            $dimensions = $scrape_dims;
             return $scraped;
         }
 
@@ -288,7 +298,12 @@ class Lunara_Dispatch_Feed_Fetcher {
         $thumb = $item->get_item_tags('http://search.yahoo.com/mrss/', 'thumbnail');
         if (!empty($thumb[0]['attribs']['']['url'])) {
             $origin = 'media_thumbnail';
-            return $this->normalize_image_url($thumb[0]['attribs']['']['url']);
+            $ta = $thumb[0]['attribs'][''];
+            $dimensions = array(
+                'width'  => !empty($ta['width']) ? max(0, (int) $ta['width']) : 0,
+                'height' => !empty($ta['height']) ? max(0, (int) $ta['height']) : 0,
+            );
+            return $this->normalize_image_url($ta['url']);
         }
 
         // 5. First <img> in RSS content/description
@@ -475,18 +490,21 @@ class Lunara_Dispatch_Feed_Fetcher {
      * Pull og:image / twitter:image from the article page (cached per URL
      * for 6 hours so we don't repeatedly hammer outlets on every cron run).
      */
-    public function resolve_source_story_image($url, &$origin = '') {
+    public function resolve_source_story_image($url, &$origin = '', &$dimensions = null) {
         $origin = '';
-        $image_url = $this->scrape_article_image($url, $origin);
+        $dimensions = array('width' => 0, 'height' => 0);
+        $image_url = $this->scrape_article_image($url, $origin, $dimensions);
         if (!$this->is_source_story_image($image_url, $origin)) {
             $origin = '';
+            $dimensions = array('width' => 0, 'height' => 0);
             return '';
         }
         return $image_url;
     }
 
-    private function scrape_article_image($url, &$origin = '') {
+    private function scrape_article_image($url, &$origin = '', &$dimensions = null) {
         $origin = '';
+        $dimensions = array('width' => 0, 'height' => 0);
         if (empty($url) || !$this->is_public_https_url($url)) {
             return '';
         }
@@ -500,6 +518,10 @@ class Lunara_Dispatch_Feed_Fetcher {
             }
             if (is_array($cached) && !empty($cached['url'])) {
                 $origin = !empty($cached['origin']) ? sanitize_key($cached['origin']) : 'article_cached';
+                $dimensions = array(
+                    'width'  => isset($cached['width']) ? max(0, (int) $cached['width']) : 0,
+                    'height' => isset($cached['height']) ? max(0, (int) $cached['height']) : 0,
+                );
                 return $this->normalize_image_url($cached['url']);
             }
             return '';
@@ -527,6 +549,8 @@ class Lunara_Dispatch_Feed_Fetcher {
             do_action( 'lunara_dispatch_article_html_fetched', $url, $html );
         }
 
+        $og_dims = $this->extract_meta_image_dimensions($html);
+
         // Prefer og:image, then twitter:image, then richest image tag.
         $patterns = array(
             array('/<meta[^>]+property=["\']og:image(?::(?:secure_url|url))?["\'][^>]+content=["\']([^"\']+)["\']/i', 'article_open_graph'),
@@ -539,7 +563,10 @@ class Lunara_Dispatch_Feed_Fetcher {
                 $found = $this->normalize_image_url(html_entity_decode($m[1], ENT_QUOTES));
                 if (!empty($found)) {
                     $origin = $pattern[1];
-                    set_transient($cache_key, array('url' => $found, 'origin' => $origin), 6 * HOUR_IN_SECONDS);
+                    if ('article_open_graph' === $origin) {
+                        $dimensions = $og_dims;
+                    }
+                    set_transient($cache_key, array('url' => $found, 'origin' => $origin, 'width' => $dimensions['width'], 'height' => $dimensions['height']), 6 * HOUR_IN_SECONDS);
                     return $found;
                 }
             }
@@ -548,14 +575,14 @@ class Lunara_Dispatch_Feed_Fetcher {
         $srcset = $this->extract_largest_srcset_candidate($html);
         if (!empty($srcset)) {
             $origin = 'article_srcset';
-            set_transient($cache_key, array('url' => $srcset, 'origin' => $origin), 6 * HOUR_IN_SECONDS);
+            set_transient($cache_key, array('url' => $srcset, 'origin' => $origin, 'width' => 0, 'height' => 0), 6 * HOUR_IN_SECONDS);
             return $srcset;
         }
 
         $lazy = $this->extract_best_lazy_image_candidate($html);
         if (!empty($lazy)) {
             $origin = 'article_lazy';
-            set_transient($cache_key, array('url' => $lazy, 'origin' => $origin), 6 * HOUR_IN_SECONDS);
+            set_transient($cache_key, array('url' => $lazy, 'origin' => $origin, 'width' => 0, 'height' => 0), 6 * HOUR_IN_SECONDS);
             return $lazy;
         }
 
@@ -563,13 +590,36 @@ class Lunara_Dispatch_Feed_Fetcher {
             $found = $this->normalize_image_url($m[1]);
             if (!empty($found)) {
                 $origin = 'article_body';
-                set_transient($cache_key, array('url' => $found, 'origin' => $origin), 6 * HOUR_IN_SECONDS);
+                set_transient($cache_key, array('url' => $found, 'origin' => $origin, 'width' => 0, 'height' => 0), 6 * HOUR_IN_SECONDS);
                 return $found;
             }
         }
 
         set_transient($cache_key, '__none__', 6 * HOUR_IN_SECONDS);
         return '';
+    }
+
+    private function extract_meta_image_dimensions($html) {
+        $width = 0;
+        $height = 0;
+        foreach (array('width', 'height') as $dim) {
+            $patterns = array(
+                '/<meta[^>]+property=["\']og:image:' . $dim . '["\'][^>]+content=["\'](\d{1,5})["\']/i',
+                '/<meta[^>]+content=["\'](\d{1,5})["\'][^>]+property=["\']og:image:' . $dim . '["\']/i',
+            );
+            foreach ($patterns as $pattern) {
+                if (preg_match($pattern, $html, $m)) {
+                    $val = max(0, (int) $m[1]);
+                    if ('width' === $dim) {
+                        $width = $val;
+                    } else {
+                        $height = $val;
+                    }
+                    break;
+                }
+            }
+        }
+        return array('width' => $width, 'height' => $height);
     }
 
     /**

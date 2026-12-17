@@ -45,3 +45,56 @@ test('image replacement preserves writing and makes the draft unsaved', () => {
   assert.equal(desk.isDirty(base,{...base,imageAlt:'Edited alt'}),true);
   assert.equal(desk.isDirty(base,{...base,imageCredit:'Edited credit'}),true);
 });
+
+test('per-slot framing and crop results track dirty state cleanly without leaking cache payloads', () => {
+  const desk = require(file);
+  const base = desk.fromWorkspace({
+    title: 'Draft',
+    content: '<p>Story</p>',
+    featured_media: 9,
+    image: { url: 'https://example.com/old.jpg', width: 1600, height: 900 },
+    framing: { focal_x: 50, focal_y: 30, zoom: 100, fit: 'cover', slots: {}, crops: {} },
+  });
+  assert.equal(desk.isDirty(base, { ...base }), false);
+
+  const cardEdit = desk.applyFramingUpdate(base, { focal_x: 20, focal_y: 70, zoom: 125, fit: 'contain' }, 'card');
+  assert.equal(desk.isDirty(base, cardEdit), true);
+  assert.equal(cardEdit.framing.focal_x, 50, 'Card slot override must not overwrite hero global focal point');
+  assert.equal(desk.effectiveSlotFraming(cardEdit, 'card').focal_x, 20);
+  assert.equal(desk.effectiveSlotFraming(cardEdit, 'card').fit, 'contain');
+
+  const heroEdit = desk.applyFramingUpdate(cardEdit, { focal_x: 35, focal_y: 25, zoom: 140 }, 'journal_hero');
+  assert.equal(heroEdit.framing.focal_x, 35, 'Hero slot edit must sync global focal_x');
+  assert.equal(heroEdit.framing.zoom, 140);
+
+  const afterCrop = desk.applyCropResult(heroEdit, {
+    slot: 'journal_hero',
+    crop: {
+      url: 'https://example.com/crop-16x9.jpg',
+      width: 1200,
+      height: 675,
+      source_width: 1600,
+      source_height: 900,
+      aspect: '16:9',
+      focal_x: 35,
+      focal_y: 25,
+      zoom: 140,
+      fit: 'cover',
+    },
+    crops: {
+      '16:9': { url: 'https://example.com/crop-16x9.jpg', width: 1200, height: 675, source_width: 1600, source_height: 900, aspect: '16:9' },
+    },
+  }, 'journal_hero');
+  assert.equal(afterCrop.framing.slots.journal_hero.crop_url, 'https://example.com/crop-16x9.jpg');
+  assert.equal(afterCrop.framing.crops['16:9'].width, 1200);
+
+  const savedPayload = desk.saveBody(afterCrop, 'rev-2');
+  assert.equal(savedPayload.framing.focal_x, 35);
+  assert.equal(savedPayload.framing.slots.card.fit, 'contain');
+  assert.equal(Object.hasOwn(savedPayload.framing, 'crops'), false, 'saveBody must omit read-only attachment crops cache');
+
+  const swapped = desk.chooseImage(afterCrop, { id: 15, url: 'https://example.com/new.jpg', width: 1000, height: 800, crops: {} });
+  assert.deepEqual(swapped.framing.slots, {}, 'Picking a new image must clear prior post slot overrides');
+  assert.equal(swapped.imageWidth, 1000);
+});
+

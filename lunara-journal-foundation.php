@@ -2,7 +2,7 @@
 /**
  * Plugin Name: LUNARA FILM Journal Foundation
  * Description: Unified LUNARA FILM Journal plugin registering the Journal content model, native editorial fields, draft-first scope-gated bridge, authoritative Control Plane, Fast Journal Desk, and embedded Lunara Film Dispatch newsroom automation and blocks. It needs no other plugin to run.
- * Version: 2.0.0
+ * Version: 2.1.0
  * Author: LUNARA FILM
  * Requires at least: 6.4
  * Requires PHP: 7.4
@@ -64,7 +64,7 @@ if (
 }
 
 if ( ! defined( 'LUNARA_JOURNAL_FOUNDATION_VERSION' ) ) {
-    define( 'LUNARA_JOURNAL_FOUNDATION_VERSION', '2.0.0' );
+    define( 'LUNARA_JOURNAL_FOUNDATION_VERSION', '2.1.0' );
 }
 if ( ! defined( 'LUNARA_JOURNAL_FOUNDATION_FILE' ) ) {
     define( 'LUNARA_JOURNAL_FOUNDATION_FILE', __FILE__ );
@@ -78,6 +78,7 @@ require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-migrat
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-config-repository.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-prompt-compiler.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-image-guard.php';
+require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-image-framing.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-validator.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-provenance.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-ingest.php';
@@ -2505,6 +2506,7 @@ final class Lunara_Journal_Foundation {
 endif;
 
 Lunara_Journal_Foundation::bootstrap();
+Lunara_Journal_Image_Framing::bootstrap();
 Lunara_Journal_Ingest::bootstrap();
 Lunara_Journal_Control_Plane::bootstrap();
 Lunara_Journal_Voice_Upgrade::bootstrap();

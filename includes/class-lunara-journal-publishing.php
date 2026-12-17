@@ -84,29 +84,76 @@ final class Lunara_Journal_Publishing {
         foreach ( self::approved_posts() as $post ) {
             $approval = get_post_meta( $post->ID, self::META, true );
             $problem = self::approval_problem( $post, $approval );
-            $item = array( 'id' => $post->ID, 'title' => get_the_title( $post ), 'status' => $post->post_status, 'url' => get_edit_post_link( $post->ID, 'raw' ), 'revision' => Lunara_Journal_Desk_API::revision_for_post( $post->ID ), 'expires_at' => gmdate( 'c', $approval['expires'] ?? time() ), 'evergreen' => ! empty( $approval['evergreen'] ) );
+            $media = self::post_media_summary( (int) $post->ID );
+            $item = array(
+                'id'             => $post->ID,
+                'title'          => self::post_title( $post ),
+                'status'         => $post->post_status,
+                'url'            => function_exists( 'get_edit_post_link' ) ? get_edit_post_link( $post->ID, 'raw' ) : '',
+                'revision'       => Lunara_Journal_Desk_API::revision_for_post( $post->ID ),
+                'expires_at'     => gmdate( 'c', $approval['expires'] ?? time() ),
+                'evergreen'      => ! empty( $approval['evergreen'] ),
+                'featured_media' => $media['featured_media'],
+                'image_url'      => $media['image_url'],
+                'thumbnail'      => $media['thumbnail'],
+                'image_width'    => $media['image_width'],
+                'image_height'   => $media['image_height'],
+                'framing'        => $media['framing'],
+            );
             if ( $problem ) { $item['message'] = $problem; $attention[] = $item; continue; }
             if ( ! empty( $approval['publish_at'] ) ) { $item['publish_at'] = gmdate( 'c', $approval['publish_at'] ); $scheduled[] = $item; }
             else { $reserve[] = $item; }
         }
         usort( $scheduled, static function ( $a, $b ) { return strcmp( $a['publish_at'], $b['publish_at'] ); } );
         $last = ! empty( $published ) ? $published[0] : null;
+        $last_payload = null;
+        if ( is_object( $last ) && ! empty( $last->ID ) ) {
+            $last_date    = self::iso_timestamp( $last, 'date' );
+            $last_media   = self::post_media_summary( (int) $last->ID );
+            $last_payload = array(
+                'id'             => (int) $last->ID,
+                'title'          => self::post_title( $last ),
+                'date'           => $last_date,
+                'published_at'   => $last_date,
+                'url'            => function_exists( 'get_permalink' ) ? (string) get_permalink( $last ) : '',
+                'featured_media' => $last_media['featured_media'],
+                'image_url'      => $last_media['image_url'],
+                'thumbnail'      => $last_media['thumbnail'],
+                'image_width'    => $last_media['image_width'],
+                'image_height'   => $last_media['image_height'],
+                'image_alt'      => $last_media['image_alt'],
+                'framing'        => $last_media['framing'],
+                'crops'          => $last_media['crops'],
+            );
+        }
         $recent_published = array();
         foreach ( (array) $published as $live_post ) {
             if ( ! is_object( $live_post ) || empty( $live_post->ID ) ) { continue; }
+            $pub_date = self::iso_timestamp( $live_post, 'date' );
+            $mod_date = self::iso_timestamp( $live_post, 'modified' );
+            $media    = self::post_media_summary( (int) $live_post->ID );
             $recent_published[] = array(
-                'id'       => (int) $live_post->ID,
-                'title'    => get_the_title( $live_post ),
-                'date'     => get_post_time( 'c', true, $live_post ),
-                'modified' => get_post_modified_time( 'c', true, $live_post ),
-                'url'      => get_permalink( $live_post ),
-                'edit_url' => get_edit_post_link( $live_post->ID, 'raw' ),
+                'id'             => (int) $live_post->ID,
+                'title'          => self::post_title( $live_post ),
+                'date'           => $pub_date,
+                'published_at'   => $pub_date,
+                'modified'       => $mod_date,
+                'url'            => function_exists( 'get_permalink' ) ? (string) get_permalink( $live_post ) : '',
+                'edit_url'       => function_exists( 'get_edit_post_link' ) ? (string) get_edit_post_link( $live_post->ID, 'raw' ) : '',
+                'featured_media' => $media['featured_media'],
+                'image_url'      => $media['image_url'],
+                'thumbnail'      => $media['thumbnail'],
+                'image_width'    => $media['image_width'],
+                'image_height'   => $media['image_height'],
+                'image_alt'      => $media['image_alt'],
+                'framing'        => $media['framing'],
+                'crops'          => $media['crops'],
             );
         }
         $config = Lunara_Journal_Control_Plane::get_active_config();
         return array(
             'timezone' => wp_timezone()->getName(), 'today' => $today, 'published_today' => (int) $today_query->found_posts,
-            'last_published' => $last ? array( 'id' => $last->ID, 'title' => get_the_title( $last ), 'date' => get_post_time( 'c', true, $last ), 'url' => get_permalink( $last ) ) : null,
+            'last_published' => $last_payload,
             'recent_published' => $recent_published,
             'delivery_slots' => array( '08:30', '13:00', '18:00' ),
             'scheduled' => $scheduled, 'reserve' => $reserve, 'attention' => $attention,
@@ -293,6 +340,171 @@ final class Lunara_Journal_Publishing {
             update_post_meta( $post_id, '_lunara_journal_delivery_approved_by', $approval['approved_by'] );
             return $result;
         } );
+    }
+
+    private static function post_title( $post ) {
+        if ( function_exists( 'get_the_title' ) ) {
+            return (string) get_the_title( $post );
+        }
+        return is_object( $post ) && isset( $post->post_title ) ? (string) $post->post_title : '';
+    }
+
+    private static function iso_timestamp( $post, $which = 'date' ) {
+        if ( ! is_object( $post ) ) {
+            return '';
+        }
+        $gmt_prop   = 'modified' === $which ? 'post_modified_gmt' : 'post_date_gmt';
+        $local_prop = 'modified' === $which ? 'post_modified' : 'post_date';
+        $raw_gmt    = isset( $post->$gmt_prop ) ? trim( (string) $post->$gmt_prop ) : '';
+        if ( '' !== $raw_gmt && 0 !== strpos( $raw_gmt, '0000-00-00' ) ) {
+            try {
+                $dt = new DateTimeImmutable( $raw_gmt, new DateTimeZone( 'UTC' ) );
+                return gmdate( 'c', $dt->getTimestamp() );
+            } catch ( Exception $error ) {
+                // Fall through to local/WP helpers.
+            }
+        }
+        $raw_local = isset( $post->$local_prop ) ? trim( (string) $post->$local_prop ) : '';
+        if ( '' !== $raw_local && 0 !== strpos( $raw_local, '0000-00-00' ) ) {
+            try {
+                $tz = function_exists( 'wp_timezone' ) ? wp_timezone() : new DateTimeZone( 'UTC' );
+                $dt = new DateTimeImmutable( $raw_local, $tz );
+                return gmdate( 'c', $dt->getTimestamp() );
+            } catch ( Exception $error ) {
+                // Fall through to WP time functions.
+            }
+        }
+        $wp_value = 'modified' === $which
+            ? ( function_exists( 'get_post_modified_time' ) ? get_post_modified_time( 'c', true, $post ) : '' )
+            : ( function_exists( 'get_post_time' ) ? get_post_time( 'c', true, $post ) : '' );
+        if ( ! is_string( $wp_value ) || '' === trim( $wp_value ) || 0 === strpos( trim( $wp_value ), '0000-00-00' ) ) {
+            return '';
+        }
+        $ts = strtotime( $wp_value );
+        return false === $ts ? '' : gmdate( 'c', $ts );
+    }
+
+    private static function post_media_summary( $post_id ) {
+        $post_id       = absint( $post_id );
+        $attachment_id = ( $post_id > 0 && function_exists( 'get_post_thumbnail_id' ) ) ? absint( get_post_thumbnail_id( $post_id ) ) : 0;
+        $image_url     = '';
+        $thumbnail     = '';
+        $width         = 0;
+        $height        = 0;
+        $alt           = '';
+
+        if ( $attachment_id > 0 ) {
+            if ( function_exists( 'wp_get_attachment_image_src' ) ) {
+                $full = wp_get_attachment_image_src( $attachment_id, 'full' );
+                if ( is_array( $full ) && ! empty( $full[0] ) ) {
+                    $image_url = (string) $full[0];
+                    $width     = isset( $full[1] ) ? absint( $full[1] ) : 0;
+                    $height    = isset( $full[2] ) ? absint( $full[2] ) : 0;
+                }
+                $med = wp_get_attachment_image_src( $attachment_id, 'medium_large' );
+                if ( ! is_array( $med ) || empty( $med[0] ) ) {
+                    $med = wp_get_attachment_image_src( $attachment_id, 'medium' );
+                }
+                if ( is_array( $med ) && ! empty( $med[0] ) ) {
+                    $thumbnail = (string) $med[0];
+                }
+            }
+            if ( '' === $image_url && function_exists( 'wp_get_attachment_url' ) ) {
+                $raw_url = wp_get_attachment_url( $attachment_id );
+                if ( is_string( $raw_url ) ) {
+                    $image_url = $raw_url;
+                }
+            }
+            if ( ( $width < 1 || $height < 1 ) && function_exists( 'wp_get_attachment_metadata' ) ) {
+                $meta = wp_get_attachment_metadata( $attachment_id );
+                if ( is_array( $meta ) ) {
+                    $width  = isset( $meta['width'] ) ? absint( $meta['width'] ) : $width;
+                    $height = isset( $meta['height'] ) ? absint( $meta['height'] ) : $height;
+                }
+            }
+            if ( function_exists( 'get_post_meta' ) ) {
+                $alt = trim( (string) get_post_meta( $attachment_id, '_wp_attachment_image_alt', true ) );
+            }
+            if ( '' === $thumbnail ) {
+                $thumbnail = $image_url;
+            }
+            if ( function_exists( 'esc_url_raw' ) ) {
+                $image_url = '' !== $image_url ? (string) esc_url_raw( $image_url ) : '';
+                $thumbnail = '' !== $thumbnail ? (string) esc_url_raw( $thumbnail ) : '';
+            }
+        }
+
+        if ( class_exists( 'Lunara_Journal_Image_Framing' ) ) {
+            $framing = Lunara_Journal_Image_Framing::get_framing( $post_id, 'card', $attachment_id );
+            $crops   = $attachment_id > 0 ? Lunara_Journal_Image_Framing::get_attachment_crops( $attachment_id ) : array();
+        } elseif ( class_exists( 'Lunara_Image_Framing' ) && method_exists( 'Lunara_Image_Framing', 'get_framing' ) ) {
+            try {
+                $ref     = new ReflectionMethod( 'Lunara_Image_Framing', 'get_framing' );
+                $framing = $ref->getNumberOfParameters() >= 2
+                    ? Lunara_Image_Framing::get_framing( $post_id, 'card', $attachment_id )
+                    : Lunara_Image_Framing::get_framing( $post_id );
+            } catch ( Throwable $error ) {
+                $framing = null;
+            }
+            $crops = ( $attachment_id > 0 && function_exists( 'get_post_meta' ) ) ? get_post_meta( $attachment_id, '_lunara_image_crops', true ) : array();
+            if ( ! is_array( $crops ) ) {
+                $crops = array();
+            }
+        } else {
+            $raw_x    = function_exists( 'get_post_meta' ) ? get_post_meta( $post_id, '_lunara_focal_x', true ) : '';
+            $raw_y    = function_exists( 'get_post_meta' ) ? get_post_meta( $post_id, '_lunara_focal_y', true ) : '';
+            $raw_zoom = function_exists( 'get_post_meta' ) ? get_post_meta( $post_id, '_lunara_image_zoom', true ) : '';
+            $raw_fit  = function_exists( 'get_post_meta' ) ? strtolower( trim( (string) get_post_meta( $post_id, '_lunara_image_fit', true ) ) ) : '';
+            $fx       = is_numeric( $raw_x ) ? max( 0, min( 100, (int) round( (float) $raw_x ) ) ) : 50;
+            $fy       = is_numeric( $raw_y ) ? max( 0, min( 100, (int) round( (float) $raw_y ) ) ) : 30;
+            $fz       = is_numeric( $raw_zoom ) ? max( 100, min( 160, (int) round( (float) $raw_zoom ) ) ) : 100;
+            $ff       = in_array( $raw_fit, array( 'contain', 'full' ), true ) ? 'contain' : 'cover';
+            $framing  = array(
+                'focal_x'         => $fx,
+                'focal_y'         => $fy,
+                'zoom'            => $fz,
+                'fit'             => $ff,
+                'object_position' => $fx . '% ' . $fy . '%',
+                'has_custom'      => '' !== $raw_x || '' !== $raw_y || '' !== $raw_zoom || '' !== $raw_fit,
+            );
+            $crops = ( $attachment_id > 0 && function_exists( 'get_post_meta' ) ) ? get_post_meta( $attachment_id, '_lunara_image_crops', true ) : array();
+            if ( ! is_array( $crops ) ) {
+                $crops = array();
+            }
+        }
+
+        if ( ! is_array( $framing ) ) {
+            $framing = array(
+                'focal_x'         => 50,
+                'focal_y'         => 30,
+                'zoom'            => 100,
+                'fit'             => 'cover',
+                'object_position' => '50% 30%',
+                'img_style'       => '--lunara-focal-x:50%;--lunara-focal-y:30%;--lunara-image-zoom:100;--lunara-image-fit:cover;object-position:50% 30%;object-fit:cover;',
+                'has_custom'      => false,
+            );
+        } elseif ( ! isset( $framing['img_style'] ) ) {
+            $fx = isset( $framing['focal_x'] ) ? (int) $framing['focal_x'] : 50;
+            $fy = isset( $framing['focal_y'] ) ? (int) $framing['focal_y'] : 30;
+            $fz = isset( $framing['zoom'] ) ? (int) $framing['zoom'] : 100;
+            $ff = ( isset( $framing['fit'] ) && in_array( $framing['fit'], array( 'contain', 'full' ), true ) ) ? 'contain' : 'cover';
+            $style = '--lunara-focal-x:' . $fx . '%;--lunara-focal-y:' . $fy . '%;--lunara-image-zoom:' . $fz . ';--lunara-image-fit:' . $ff . ';object-position:' . $fx . '% ' . $fy . '%;object-fit:' . $ff . ';';
+            if ( 'cover' === $ff && $fz > 100 ) {
+                $style .= 'transform-origin:' . $fx . '% ' . $fy . '%;transform:scale(' . number_format( $fz / 100, 2, '.', '' ) . ');';
+            }
+            $framing['img_style'] = $style;
+        }
+
+        return array(
+            'featured_media' => $attachment_id,
+            'image_url'      => $image_url,
+            'thumbnail'      => $thumbnail,
+            'image_width'    => $width,
+            'image_height'   => $height,
+            'image_alt'      => $alt,
+            'framing'        => $framing,
+            'crops'          => $crops,
+        );
     }
 
     private static function response( array $data ) { $result = rest_ensure_response( $data ); $result->header( 'Cache-Control', 'private, no-store, max-age=0' ); return $result; }
