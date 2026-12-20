@@ -119,13 +119,11 @@ and other authorized agents. Follow the shared
   public square geometry. Visitor output and public-content previews are not.
 - Read-only probes against production. No staging writes.
 
-## Frozen
+## Feature freeze — lifted 2026-12-20
 
-The site's feature set is frozen as of 2026-10-10. Defect fixes ship any time.
-A new feature needs three lines in `docs/PARKING.md` (theme repo) — what a
-visitor gains, what it costs to build, what it costs to keep — and Dalton's
-yes; features batch into at most one release a quarter. The plan is Dalton's
-doc "What Done Looks Like".
+Dalton lifted the 2026-10-10 feature freeze and retired `docs/PARKING.md` on
+2026-12-20. New features ship through the normal PR, CI, merge, and manual
+deploy loop once confirmed by Dalton.
 
 ## Status (keep these lines true)
 
