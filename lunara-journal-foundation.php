@@ -2,7 +2,7 @@
 /**
  * Plugin Name: LUNARA FILM Journal Foundation
  * Description: Unified LUNARA FILM Journal plugin registering the Journal content model, native editorial fields, draft-first scope-gated bridge, authoritative Control Plane, Fast Journal Desk, and embedded Lunara Film Dispatch newsroom automation and blocks. It needs no other plugin to run.
- * Version: 2.4.0
+ * Version: 2.4.1
  * Author: LUNARA FILM
  * Requires at least: 6.4
  * Requires PHP: 7.4
@@ -64,7 +64,7 @@ if (
 }
 
 if ( ! defined( 'LUNARA_JOURNAL_FOUNDATION_VERSION' ) ) {
-    define( 'LUNARA_JOURNAL_FOUNDATION_VERSION', '2.4.0' );
+    define( 'LUNARA_JOURNAL_FOUNDATION_VERSION', '2.4.1' );
 }
 if ( ! defined( 'LUNARA_JOURNAL_FOUNDATION_FILE' ) ) {
     define( 'LUNARA_JOURNAL_FOUNDATION_FILE', __FILE__ );
@@ -1378,11 +1378,6 @@ final class Lunara_Journal_Foundation {
             $warnings[] = 'Damaged characters detected (for example "â€™", "Ã©" or "�"). Re-paste the text from the source.';
         }
 
-        $source_urls = self::extract_source_urls( $fields['journal_source_items'] );
-        if ( empty( $source_urls ) ) {
-            $errors[] = 'At least one source URL is required.';
-        }
-
         if ( empty( $fields['journal_seo_description'] ) ) {
             $errors[] = 'SEO description is missing.';
         }
@@ -1431,7 +1426,7 @@ final class Lunara_Journal_Foundation {
                 'draft_only'       => true,
                 'publish_refused'  => true,
                 'post_type'        => self::POST_TYPE,
-                'required_fields'  => array( 'title', 'content', 'excerpt', 'featured_image', 'source_url', 'seo_description' ),
+                'required_fields'  => array( 'title', 'content', 'excerpt', 'featured_image', 'seo_description' ),
             ),
         );
     }

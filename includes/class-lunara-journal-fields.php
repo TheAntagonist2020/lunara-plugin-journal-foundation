@@ -134,7 +134,7 @@ final class Lunara_Journal_Fields {
                 'label'        => 'Source Items',
                 'type'         => 'sources',
                 'tab'          => 'sources',
-                'instructions' => 'Source material used by Dispatch and/or ChatGPT. At least one source URL is required before marking ready.',
+                'instructions' => 'Source material used by Dispatch and/or ChatGPT. Optional.',
             ),
 
             // Film context.

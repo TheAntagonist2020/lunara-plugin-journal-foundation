@@ -486,7 +486,7 @@ foreach ( array( 'row-shaped' => $row_post, 'array-shaped' => $array_post ) as $
 }
 $unsourced = journal_draft( 203, row_shaped_sources( array( array_merge( $variety, array( 'source_url' => '' ) ) ) ) );
 $report    = Lunara_Journal_Validator::validate_post( $unsourced );
-native_assert( false === $report['valid'] && in_array( 'At least one source URL is required.', $report['errors'], true ), 'An entry whose only source has no URL must still fail validation.' );
+native_assert( true === $report['valid'] && ! in_array( 'At least one source URL is required.', $report['errors'], true ), 'An entry with no source URL must pass validation now that source URLs are optional.' );
 
 $ledger = new ReflectionMethod( 'Lunara_Journal_Desk_Rewriter', 'source_ledger' );
 $ledger->setAccessible( true );
