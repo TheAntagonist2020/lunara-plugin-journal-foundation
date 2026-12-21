@@ -54,11 +54,6 @@ final class Lunara_Journal_Validator {
             $errors[] = 'SEO description is required.';
         }
 
-        $sources = self::field_value( 'journal_source_items', $post->ID );
-        if ( ! self::has_source_url( $sources ) ) {
-            $errors[] = 'At least one source URL is required.';
-        }
-
         $banned = $config['editorial']['voice']['banned_phrases'] ?? array();
         $lower = strtolower( wp_strip_all_tags( (string) $post->post_title . ' ' . (string) $post->post_content ) );
         foreach ( is_array( $banned ) ? $banned : array() as $phrase ) {
