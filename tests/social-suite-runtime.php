@@ -87,4 +87,15 @@ foreach ( array( 'dark-horizons', 'the-wrap', 'hollywood-reporter', 'world-of-re
 	assert_ss( false === $ids[ $id ]['image_reuse_allowed'], "Feed {$id} forbids automatic image reuse." );
 }
 
+// 4. All 4 editorial writing modalities exist with non-empty prompt instructions.
+$modalities = Lunara_Journal_Social_Suite::modalities();
+foreach ( array( 'auteur', 'industry', 'festival', 'theory' ) as $slug ) {
+	assert_ss( isset( $modalities[ $slug ] ), "Modality {$slug} exists." );
+	assert_ss( '' !== trim( Lunara_Journal_Social_Suite::modality_instruction( $slug ) ), "Modality {$slug} has prompt instruction." );
+}
+assert_ss( 'industry' === Lunara_Journal_Social_Suite::sanitize_modality( 'industry' ), 'Valid modality accepted.' );
+assert_ss( 'auteur' === Lunara_Journal_Social_Suite::sanitize_modality( 'nonexistent' ), 'Invalid modality falls back to auteur.' );
+Lunara_Journal_Social_Suite::save_for_post( 42, array( 'editorialModality' => 'festival' ) );
+assert_ss( 'festival' === Lunara_Journal_Social_Suite::get_for_post( 42 )['editorialModality'], 'Per-post modality saved and read back.' );
+
 echo "PASS: social-suite-runtime (all checks passed)\n";
