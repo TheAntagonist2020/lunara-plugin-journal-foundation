@@ -39,6 +39,9 @@ class Lunara_Dispatch_Sources {
             array('id' => 'film-stage', 'label' => 'The Film Stage', 'url' => 'https://thefilmstage.com/feed/', 'enabled' => true, 'max' => 10, 'priority' => 6, 'image_reuse_allowed' => false),
             array('id' => 'the-playlist', 'label' => 'The Playlist', 'url' => 'https://theplaylist.net/feed/', 'enabled' => true, 'max' => 10, 'priority' => 5, 'image_reuse_allowed' => false),
             array('id' => 'screen-daily', 'label' => 'Screen Daily', 'url' => 'https://www.screendaily.com/XmlServers/navsectionRSS.aspx?navsectioncode=4523', 'enabled' => true, 'max' => 10, 'priority' => 5, 'image_reuse_allowed' => false),
+            array('id' => 'dark-horizons', 'label' => 'Dark Horizons', 'url' => 'https://www.darkhorizons.com/feed/', 'enabled' => true, 'max' => 10, 'priority' => 5, 'image_reuse_allowed' => false),
+            array('id' => 'the-wrap', 'label' => 'The Wrap', 'url' => 'https://www.thewrap.com/feed/', 'enabled' => true, 'max' => 10, 'priority' => 6, 'image_reuse_allowed' => false),
+            array('id' => 'hollywood-reporter', 'label' => 'The Hollywood Reporter', 'url' => 'https://www.hollywoodreporter.com/feed/', 'enabled' => true, 'max' => 10, 'priority' => 7, 'image_reuse_allowed' => false),
         );
     }
 
