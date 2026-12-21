@@ -2,7 +2,7 @@
 /**
  * Plugin Name: LUNARA FILM Journal Foundation
  * Description: Unified LUNARA FILM Journal plugin registering the Journal content model, native editorial fields, draft-first scope-gated bridge, authoritative Control Plane, Fast Journal Desk, and embedded Lunara Film Dispatch newsroom automation and blocks. It needs no other plugin to run.
- * Version: 2.1.0
+ * Version: 2.2.0
  * Author: LUNARA FILM
  * Requires at least: 6.4
  * Requires PHP: 7.4
@@ -64,7 +64,7 @@ if (
 }
 
 if ( ! defined( 'LUNARA_JOURNAL_FOUNDATION_VERSION' ) ) {
-    define( 'LUNARA_JOURNAL_FOUNDATION_VERSION', '2.1.0' );
+    define( 'LUNARA_JOURNAL_FOUNDATION_VERSION', '2.2.0' );
 }
 if ( ! defined( 'LUNARA_JOURNAL_FOUNDATION_FILE' ) ) {
     define( 'LUNARA_JOURNAL_FOUNDATION_FILE', __FILE__ );
@@ -96,6 +96,8 @@ require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-desk-r
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-desk-app.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-automation.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-meta-box.php';
+require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-social-suite.php';
+Lunara_Journal_Social_Suite::init();
 
 // Embed Lunara Film Dispatch newsroom automation, pitch inbox, cadence writer,
 // and blocks inside this unified plugin. If a legacy standalone copy already
