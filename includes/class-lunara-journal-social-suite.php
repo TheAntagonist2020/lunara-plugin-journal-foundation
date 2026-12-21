@@ -122,7 +122,7 @@ class Lunara_Journal_Social_Suite {
 	}
 
 	/**
-	 * Register top-level "Lunara Journal Hub" admin menu entry.
+	 * Register top-level "Lunara Film Journal Hub" admin menu entry.
 	 *
 	 * @return void
 	 */
@@ -131,7 +131,7 @@ class Lunara_Journal_Social_Suite {
 			return;
 		}
 		add_menu_page(
-			__( 'Lunara Journal Hub', 'lunara-journal-foundation' ),
+			__( 'Lunara Film Journal Hub', 'lunara-journal-foundation' ),
 			__( 'Journal Hub', 'lunara-journal-foundation' ),
 			'manage_options',
 			self::HUB_SLUG,
@@ -142,7 +142,7 @@ class Lunara_Journal_Social_Suite {
 	}
 
 	/**
-	 * Persist default writing modality submitted from Lunara Journal Hub.
+	 * Persist default writing modality submitted from Lunara Film Journal Hub.
 	 *
 	 * @return void
 	 */
@@ -168,7 +168,7 @@ class Lunara_Journal_Social_Suite {
 	}
 
 	/**
-	 * Render the top-level Lunara Journal Hub dashboard page.
+	 * Render the top-level Lunara Film Journal Hub dashboard page.
 	 *
 	 * @return void
 	 */
@@ -183,7 +183,7 @@ class Lunara_Journal_Social_Suite {
 		$sources         = class_exists( 'Lunara_Dispatch_Sources' ) ? Lunara_Dispatch_Sources::defaults() : array();
 		?>
 		<div class="wrap" style="max-width:980px;">
-			<h1><?php esc_html_e( 'Lunara Journal Hub', 'lunara-journal-foundation' ); ?></h1>
+			<h1><?php esc_html_e( 'Lunara Film Journal Hub', 'lunara-journal-foundation' ); ?></h1>
 			<p class="description">
 				<?php esc_html_e( 'One central newsroom desk for Journal stories (separate from Reviews), editorial writing modalities, RSS Wire sources, and the accompanying Social Media Suite.', 'lunara-journal-foundation' ); ?>
 			</p>
