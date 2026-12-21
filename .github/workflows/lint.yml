@@ -110,6 +110,7 @@ jobs:
           php tests/publishing-runtime.php
           php tests/journal-framing-runtime.php
           php tests/social-suite-runtime.php
+          php tests/celluloid-wire-runtime.php
 
       - name: Journal cadence runtime
         run: php tests/cadence-runtime.php

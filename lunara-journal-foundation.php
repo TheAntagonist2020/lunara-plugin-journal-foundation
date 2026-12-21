@@ -2,7 +2,7 @@
 /**
  * Plugin Name: LUNARA FILM Journal Foundation
  * Description: Unified LUNARA FILM Journal plugin registering the Journal content model, native editorial fields, draft-first scope-gated bridge, authoritative Control Plane, Fast Journal Desk, and embedded Lunara Film Dispatch newsroom automation and blocks. It needs no other plugin to run.
- * Version: 2.3.0
+ * Version: 2.4.0
  * Author: LUNARA FILM
  * Requires at least: 6.4
  * Requires PHP: 7.4
@@ -64,7 +64,7 @@ if (
 }
 
 if ( ! defined( 'LUNARA_JOURNAL_FOUNDATION_VERSION' ) ) {
-    define( 'LUNARA_JOURNAL_FOUNDATION_VERSION', '2.3.0' );
+    define( 'LUNARA_JOURNAL_FOUNDATION_VERSION', '2.4.0' );
 }
 if ( ! defined( 'LUNARA_JOURNAL_FOUNDATION_FILE' ) ) {
     define( 'LUNARA_JOURNAL_FOUNDATION_FILE', __FILE__ );
@@ -98,6 +98,7 @@ require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-automa
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-meta-box.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-social-suite.php';
 Lunara_Journal_Social_Suite::init();
+require_once plugin_dir_path( __FILE__ ) . 'includes/class-lunara-journal-celluloid-wire.php';
 
 // Embed Lunara Film Dispatch newsroom automation, pitch inbox, cadence writer,
 // and blocks inside this unified plugin. If a legacy standalone copy already
@@ -313,6 +314,7 @@ final class Lunara_Journal_Foundation {
             Lunara_Journal_Publishing::DUE_HOOK,
             Lunara_Journal_Notion_Sync::CRON_HOOK,
             Lunara_Journal_Automation::OUTBOUND_CRON_HOOK,
+            Lunara_Journal_Celluloid_Wire::CRON_HOOK,
         );
         if ( defined( 'LUNARA_JOURNAL_FOUNDATION_DISPATCH_EMBEDDED' ) && LUNARA_JOURNAL_FOUNDATION_DISPATCH_EMBEDDED ) {
             $hooks[] = 'lunara_dispatch_scheduled';
@@ -2522,8 +2524,10 @@ Lunara_Journal_Desk_Rewriter::bootstrap();
 Lunara_Journal_Desk_App::bootstrap();
 Lunara_Journal_Automation::bootstrap();
 Lunara_Journal_Meta_Box::bootstrap();
+Lunara_Journal_Celluloid_Wire::bootstrap();
 register_activation_hook( __FILE__, array( 'Lunara_Journal_Foundation', 'activate' ) );
 register_activation_hook( __FILE__, array( 'Lunara_Journal_Control_Plane', 'activate' ) );
+register_activation_hook( __FILE__, array( 'Lunara_Journal_Celluloid_Wire', 'activate' ) );
 register_deactivation_hook( __FILE__, array( 'Lunara_Journal_Foundation', 'deactivate' ) );
 if ( defined( 'LUNARA_JOURNAL_FOUNDATION_DISPATCH_EMBEDDED' ) && LUNARA_JOURNAL_FOUNDATION_DISPATCH_EMBEDDED ) {
     Lunara_Dispatch_Blocks::init();

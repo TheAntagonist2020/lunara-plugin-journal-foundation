@@ -196,6 +196,7 @@ class Lunara_Journal_Social_Suite {
 				<h2 style="margin-top:0;"><?php esc_html_e( 'Quick Jump', 'lunara-journal-foundation' ); ?></h2>
 				<p style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:0;">
 					<a class="button button-primary" href="<?php echo esc_url( admin_url( 'edit.php?post_type=journal&page=lunara-journal-desk' ) ); ?>"><?php esc_html_e( 'Open Journal Desk', 'lunara-journal-foundation' ); ?></a>
+					<a class="button" href="<?php echo esc_url( admin_url( 'edit.php?post_type=journal&page=lunara-journal-celluloid-wire' ) ); ?>"><?php esc_html_e( 'Celluloid Wire', 'lunara-journal-foundation' ); ?></a>
 					<a class="button" href="<?php echo esc_url( admin_url( 'edit.php?post_type=journal' ) ); ?>"><?php esc_html_e( 'All Journal Stories', 'lunara-journal-foundation' ); ?></a>
 					<a class="button" href="<?php echo esc_url( admin_url( 'post-new.php?post_type=journal' ) ); ?>"><?php esc_html_e( 'New Journal Story', 'lunara-journal-foundation' ); ?></a>
 					<a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=lunara-journal-control-tower' ) ); ?>"><?php esc_html_e( 'Control Tower', 'lunara-journal-foundation' ); ?></a>
